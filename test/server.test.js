@@ -130,3 +130,38 @@ test('failed dictionary file write still returns success and logs', async () => 
   assert.match(logged.join('\n'), /Не удалось сохранить словарь/);
   await s.close();
 });
+
+test('mediapipe cache: serves seeded file, rejects unknown, 502 on upstream error', async () => {
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-'));
+  fs.writeFileSync(path.join(cacheDir, 'hand_landmarker.task'), 'abc');
+  let fetched = 0;
+  const server = createServer({ db: openDb(':memory:'), sentence: async () => ({}), cacheDir, fetchImpl: async () => { fetched++; return new Response('no', { status: 404 }); } });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  let r = await fetch(base + '/mp/hand_landmarker.task');
+  assert.equal(r.status, 200);
+  assert.equal(await r.text(), 'abc');
+  assert.equal(fetched, 0);
+  assert.equal((await fetch(base + '/mp/evil.task')).status, 404);
+  assert.equal((await fetch(base + '/mp/wasm/..%2fx')).status, 404);
+  assert.equal((await fetch(base + '/mp/face_landmarker.task')).status, 502); // missing + upstream fails
+  assert.deepEqual(fs.readdirSync(cacheDir), ['hand_landmarker.task']);
+  assert.equal((await fetch(base + '/mp/hand_landmarker.task', { method: 'POST' })).status, 405);
+  server.close(); server.closeAllConnections();
+  fs.rmSync(cacheDir, { recursive: true });
+});
+
+test('mediapipe cache: downloads once, concurrent requests share it, wasm content type', async () => {
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-'));
+  const urls = [];
+  const fetchImpl = async (u) => { urls.push(u); await new Promise((r) => setTimeout(r, 20)); return new Response('wasmbytes'); };
+  const server = createServer({ db: openDb(':memory:'), sentence: async () => ({}), cacheDir, fetchImpl });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const rs = await Promise.all([1, 2, 3].map(() => fetch(base + '/mp/wasm/vision_wasm_internal.wasm')));
+  for (const r of rs) { assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'application/wasm'); assert.equal(await r.text(), 'wasmbytes'); }
+  assert.deepEqual(urls, ['https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm/vision_wasm_internal.wasm']);
+  assert.deepEqual(fs.readdirSync(path.join(cacheDir, 'wasm')), ['vision_wasm_internal.wasm']);
+  server.close(); server.closeAllConnections();
+  fs.rmSync(cacheDir, { recursive: true });
+});

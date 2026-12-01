@@ -11,6 +11,17 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
 const MAX_BODY = 5 * 1024 * 1024;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8' };
+const MP_TYPES = { '.mjs': 'text/javascript', '.js': 'text/javascript', '.wasm': 'application/wasm', '.task': 'application/octet-stream' };
+const MP_CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/';
+const MP_MODELS = 'https://storage.googleapis.com/mediapipe-models/';
+// Allowlist: cache-relative name -> upstream URL.
+const mpUpstream = (name) => {
+  if (name === 'vision_bundle.mjs') return MP_CDN + name;
+  if (/^wasm\/[\w.-]+$/.test(name) && !name.includes('..')) return MP_CDN + name;
+  if (name === 'hand_landmarker.task') return MP_MODELS + 'hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+  if (name === 'face_landmarker.task') return MP_MODELS + 'face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+  return null;
+};
 const SESSION_RE = /^[a-z0-9-]{8,64}$/i;
 
 class HttpError extends Error {
@@ -38,7 +49,7 @@ function signBody(b) {
   return { gloss: b.gloss.trim(), kk: b.kk.trim(), ru: b.ru.trim() };
 }
 
-export function createServer({ db, sentence, dictFile }) {
+export function createServer({ db, sentence, cacheDir, dictFile, fetchImpl = fetch }) {
   // The mutation is already in the DB; a failed file write must not turn it into a 500.
   const sync = () => {
     if (!dictFile) return;
@@ -66,6 +77,33 @@ export function createServer({ db, sentence, dictFile }) {
       console.error(e);
       res.destroy(); // headers are already sent
     }).pipe(res);
+  };
+
+  const inflight = new Map(); // name -> Promise of an in-progress download
+  const download = async (name, url) => {
+    const r = await fetchImpl(url, { redirect: 'follow' }).catch((e) => { throw new HttpError(502, `upstream: ${e.message}`); });
+    if (!r.ok) throw new HttpError(502, `upstream status ${r.status}`);
+    const file = path.join(cacheDir, name);
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    try {
+      fs.writeFileSync(tmp, Buffer.from(await r.arrayBuffer()));
+      fs.renameSync(tmp, file);
+    } catch (e) { fs.rmSync(tmp, { force: true }); throw e instanceof HttpError ? e : new HttpError(502, `download failed: ${e.message}`); }
+  };
+
+  const mediapipe = async (res, pathname) => {
+    let name;
+    try { name = decodeURIComponent(pathname.slice('/mp/'.length)); } catch { throw new HttpError(404, 'not found'); }
+    const url = cacheDir && mpUpstream(name);
+    if (!url) throw new HttpError(404, 'not found');
+    const file = path.join(cacheDir, name);
+    if (!fs.existsSync(file)) {
+      if (!inflight.has(name)) inflight.set(name, download(name, url).finally(() => inflight.delete(name)));
+      await inflight.get(name);
+    }
+    res.writeHead(200, { 'Content-Type': MP_TYPES[path.extname(name)] ?? 'application/octet-stream' });
+    fs.createReadStream(file).on('error', (e) => { console.error(e); res.destroy(); }).pipe(res);
   };
 
   const api = async (req, res, pathname) => {
@@ -151,6 +189,12 @@ export function createServer({ db, sentence, dictFile }) {
         if (['POST', 'PUT', 'DELETE'].includes(req.method) && !(req.headers['content-type'] ?? '').startsWith('application/json')) throw new HttpError(415, 'content-type must be application/json');
         return await api(req, res, pathname);
       }
+      if (pathname.startsWith('/mp/')) {
+        const port = req.socket.localPort;
+        if (req.headers.host !== `127.0.0.1:${port}` && req.headers.host !== `localhost:${port}`) throw new HttpError(403, 'forbidden host');
+        if (req.method !== 'GET') throw new HttpError(405, 'method not allowed');
+        return await mediapipe(res, pathname);
+      }
       if (req.method !== 'GET') throw new HttpError(404, 'not found');
       staticFile(req, res, pathname);
     } catch (e) {
@@ -174,5 +218,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.error(e.message);
     process.exit(1);
   }
-  createServer({ db, sentence: makeSentence({}), dictFile }).listen(5173, '127.0.0.1', () => console.log('SignBridge: http://localhost:5173'));
+  createServer({ db, sentence: makeSentence({}), dictFile, cacheDir: path.join(ROOT, 'data', 'mediapipe') }).listen(5173, '127.0.0.1', () => console.log('SignBridge: http://localhost:5173'));
 }
