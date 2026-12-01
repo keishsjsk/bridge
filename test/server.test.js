@@ -131,37 +131,63 @@ test('failed dictionary file write still returns success and logs', async () => 
   await s.close();
 });
 
-test('mediapipe cache: serves seeded file, rejects unknown, 502 on upstream error', async () => {
+async function withMp(fetchImpl, fn) {
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-'));
-  fs.writeFileSync(path.join(cacheDir, 'hand_landmarker.task'), 'abc');
-  let fetched = 0;
-  const server = createServer({ db: openDb(':memory:'), sentence: async () => ({}), cacheDir, fetchImpl: async () => { fetched++; return new Response('no', { status: 404 }); } });
+  const server = createServer({ db: openDb(':memory:'), sentence: async () => ({}), cacheDir, fetchImpl });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const base = `http://127.0.0.1:${server.address().port}`;
-  let r = await fetch(base + '/mp/hand_landmarker.task');
-  assert.equal(r.status, 200);
-  assert.equal(await r.text(), 'abc');
-  assert.equal(fetched, 0);
-  assert.equal((await fetch(base + '/mp/evil.task')).status, 404);
-  assert.equal((await fetch(base + '/mp/wasm/..%2fx')).status, 404);
-  assert.equal((await fetch(base + '/mp/face_landmarker.task')).status, 502); // missing + upstream fails
-  assert.deepEqual(fs.readdirSync(cacheDir), ['hand_landmarker.task']);
-  assert.equal((await fetch(base + '/mp/hand_landmarker.task', { method: 'POST' })).status, 405);
-  server.close(); server.closeAllConnections();
-  fs.rmSync(cacheDir, { recursive: true });
+  try { await fn(`http://127.0.0.1:${server.address().port}`, cacheDir, server.address().port); } finally {
+    server.close(); server.closeAllConnections();
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+  }
+}
+
+test('mediapipe cache: serves seeded file, rejects unknown, 502 on upstream error', async () => {
+  let fetched = 0;
+  await withMp(async () => { fetched++; return new Response('no', { status: 404 }); }, async (base, cacheDir) => {
+    fs.writeFileSync(path.join(cacheDir, 'hand_landmarker.task'), 'abc');
+    const r = await fetch(base + '/mp/hand_landmarker.task');
+    assert.equal(r.status, 200);
+    assert.equal(await r.text(), 'abc');
+    assert.equal(fetched, 0);
+    assert.equal((await fetch(base + '/mp/evil.task')).status, 404);
+    assert.equal((await fetch(base + '/mp/wasm/..%2fx')).status, 404);
+    assert.equal((await fetch(base + '/mp/face_landmarker.task')).status, 502);
+    assert.deepEqual(fs.readdirSync(cacheDir), ['hand_landmarker.task']);
+    assert.equal((await fetch(base + '/mp/hand_landmarker.task', { method: 'POST' })).status, 405);
+  });
 });
 
 test('mediapipe cache: downloads once, concurrent requests share it, wasm content type', async () => {
-  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-'));
   const urls = [];
   const fetchImpl = async (u) => { urls.push(u); await new Promise((r) => setTimeout(r, 20)); return new Response('wasmbytes'); };
-  const server = createServer({ db: openDb(':memory:'), sentence: async () => ({}), cacheDir, fetchImpl });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const base = `http://127.0.0.1:${server.address().port}`;
-  const rs = await Promise.all([1, 2, 3].map(() => fetch(base + '/mp/wasm/vision_wasm_internal.wasm')));
-  for (const r of rs) { assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'application/wasm'); assert.equal(await r.text(), 'wasmbytes'); }
-  assert.deepEqual(urls, ['https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm/vision_wasm_internal.wasm']);
-  assert.deepEqual(fs.readdirSync(path.join(cacheDir, 'wasm')), ['vision_wasm_internal.wasm']);
-  server.close(); server.closeAllConnections();
-  fs.rmSync(cacheDir, { recursive: true });
+  await withMp(fetchImpl, async (base, cacheDir) => {
+    const rs = await Promise.all([1, 2, 3].map(() => fetch(base + '/mp/wasm/vision_wasm_internal.wasm')));
+    for (const r of rs) { assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'application/wasm'); assert.equal(await r.text(), 'wasmbytes'); }
+    assert.deepEqual(urls, ['https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm/vision_wasm_internal.wasm']);
+    assert.deepEqual(fs.readdirSync(path.join(cacheDir, 'wasm')), ['vision_wasm_internal.wasm']);
+  });
+});
+
+test('mediapipe cache: raw /mp/wasm/. is 404 and creates nothing', async () => {
+  let fetched = 0;
+  await withMp(async () => { fetched++; return new Response('x'); }, async (base, cacheDir, port) => {
+    const status = await new Promise((resolve, reject) => {
+      http.request({ host: '127.0.0.1', port, path: '/mp/wasm/.', headers: { host: `127.0.0.1:${port}` } }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject).end();
+    });
+    assert.equal(status, 404);
+    assert.equal(fetched, 0);
+    assert.deepEqual(fs.readdirSync(cacheDir), []);
+  });
+});
+
+test('mediapipe cache: failed download is retried and then cached', async () => {
+  let n = 0;
+  await withMp(async () => (++n === 1 ? new Response('e', { status: 500 }) : new Response('ok')), async (base, cacheDir) => {
+    assert.equal((await fetch(base + '/mp/vision_bundle.mjs')).status, 502);
+    assert.deepEqual(fs.readdirSync(cacheDir), []);
+    const r = await fetch(base + '/mp/vision_bundle.mjs');
+    assert.equal(r.status, 200);
+    assert.equal(await r.text(), 'ok');
+    assert.equal(n, 2);
+  });
 });

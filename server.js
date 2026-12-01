@@ -17,7 +17,7 @@ const MP_MODELS = 'https://storage.googleapis.com/mediapipe-models/';
 // Allowlist: cache-relative name -> upstream URL.
 const mpUpstream = (name) => {
   if (name === 'vision_bundle.mjs') return MP_CDN + name;
-  if (/^wasm\/[\w.-]+$/.test(name) && !name.includes('..')) return MP_CDN + name;
+  if (/^wasm\/\w[\w.-]*$/.test(name) && !name.includes('..')) return MP_CDN + name;
   if (name === 'hand_landmarker.task') return MP_MODELS + 'hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
   if (name === 'face_landmarker.task') return MP_MODELS + 'face_landmarker/face_landmarker/float16/1/face_landmarker.task';
   return null;
@@ -81,12 +81,12 @@ export function createServer({ db, sentence, cacheDir, dictFile, fetchImpl = fet
 
   const inflight = new Map(); // name -> Promise of an in-progress download
   const download = async (name, url) => {
-    const r = await fetchImpl(url, { redirect: 'follow' }).catch((e) => { throw new HttpError(502, `upstream: ${e.message}`); });
+    const r = await fetchImpl(url, { redirect: 'follow', signal: AbortSignal.timeout(60000) }).catch((e) => { throw new HttpError(502, `upstream: ${e.message}`); });
     if (!r.ok) throw new HttpError(502, `upstream status ${r.status}`);
     const file = path.join(cacheDir, name);
     const tmp = `${file}.${process.pid}.tmp`;
-    fs.mkdirSync(path.dirname(file), { recursive: true });
     try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(tmp, Buffer.from(await r.arrayBuffer()));
       fs.renameSync(tmp, file);
     } catch (e) { fs.rmSync(tmp, { force: true }); throw e instanceof HttpError ? e : new HttpError(502, `download failed: ${e.message}`); }
@@ -98,7 +98,7 @@ export function createServer({ db, sentence, cacheDir, dictFile, fetchImpl = fet
     const url = cacheDir && mpUpstream(name);
     if (!url) throw new HttpError(404, 'not found');
     const file = path.join(cacheDir, name);
-    if (!fs.existsSync(file)) {
+    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
       if (!inflight.has(name)) inflight.set(name, download(name, url).finally(() => inflight.delete(name)));
       await inflight.get(name);
     }
