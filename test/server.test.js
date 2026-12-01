@@ -196,3 +196,22 @@ test('mediapipe cache: failed download is retried and then cached', async () => 
     assert.equal(n, 2);
   });
 });
+
+test('three.js cache: seeded file served, allowlist only, download URL pinned', async () => {
+  const urls = [];
+  await withMp(async (u) => { urls.push(u); return new Response('x'); }, async (base, cacheDir, port) => {
+    fs.mkdirSync(path.join(cacheDir, 'three/build'), { recursive: true });
+    fs.writeFileSync(path.join(cacheDir, 'three/build/three.module.js'), 'm');
+    const r = await fetch(base + '/mp/three/build/three.module.js');
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('content-type'), /^text\/javascript/);
+    assert.equal(urls.length, 0);
+    assert.equal((await fetch(base + '/mp/three/build/other.js')).status, 404);
+    const raw = await new Promise((resolve, reject) => {
+      http.request({ host: '127.0.0.1', port, path: '/mp/three/..%2f..%2fserver.js', headers: { host: `127.0.0.1:${port}` } }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject).end();
+    });
+    assert.equal(raw, 404);
+    assert.equal((await fetch(base + '/mp/three/examples/jsm/utils/SkeletonUtils.js')).status, 200);
+    assert.deepEqual(urls, ['https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/utils/SkeletonUtils.js']);
+  });
+});

@@ -21,8 +21,12 @@ const mpUpstream = (name) => {
   if (/^wasm\/\w[\w.-]*$/.test(name) && !name.includes('..')) return MP_CDN + name;
   if (name === 'hand_landmarker.task') return MP_MODELS + 'hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
   if (name === 'face_landmarker.task') return MP_MODELS + 'face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+  if (name.startsWith('three/') && THREE_FILES.has(name.slice(6))) return THREE_CDN + name.slice(6);
   return null;
 };
+const THREE_CDN = 'https://cdn.jsdelivr.net/npm/three@0.187.0/';
+// GLTFLoader also imports SkeletonUtils, so it is allowlisted too.
+const THREE_FILES = new Set(['build/three.module.js', 'build/three.core.js', 'examples/jsm/loaders/GLTFLoader.js', 'examples/jsm/utils/BufferGeometryUtils.js', 'examples/jsm/utils/SkeletonUtils.js']);
 const SESSION_RE = /^[a-z0-9-]{8,64}$/i;
 
 class HttpError extends Error {
