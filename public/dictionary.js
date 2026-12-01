@@ -23,7 +23,7 @@ async function refresh() {
     const sl = el('div'); sl.style.cssText = 'width:100%;display:flex;gap:6px;flex-wrap:wrap;align-items:center';
     s.samples.forEach((m, i) => sl.append(
       el('span', `#${i + 1} (${m.frames.length} кадр., ${m.source === 'video' ? 'видео' : 'камера'})`),
-      el('button', '▶', { title: 'Показать запись', onclick: () => replay(m.frames) }),
+      el('button', '▶', { title: 'Показать запись', onclick: () => replay(s, m.frames) }),
       el('button', 'Удалить', { onclick: () => delSample(m) })));
     li.append(sl); ul.append(li);
   }
@@ -151,10 +151,21 @@ function drawFrame(c, f) {
     g.stroke();
   }
 }
-function replay(frames) {
-  clearInterval(timer); let i = 0;
+let avatarP = null;
+// Lazy: if three.js can't load, only the 3D view fails; the 2D replay keeps working.
+const getAvatar = () => avatarP ??= import('./avatar.js').then(m => m.createAvatar($('dStage'))).catch(e => {
+  avatarP = null;
+  throw new Error(String(e?.message || e).startsWith('Не удалось загрузить 3D') ? e.message : 'Не удалось загрузить 3D-персонажа: ' + (e?.message || e));
+});
+let rseq = 0;
+function replay(s, frames) {
+  clearInterval(timer); let i = 0; const my = ++rseq;
   timer = setInterval(() => { if (i >= frames.length) clearInterval(timer); else drawFrame($('replay'), frames[i++]); }, 66);
+  getAvatar().then(a => { if (my === rseq) a.play([{ gloss: s.gloss, kk: s.kk, frames }], { speed: 1 }); }).catch(e => say(e.message, true));
 }
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+  if (t.dataset.tab !== 'dictionary') { rseq++; avatarP?.then(a => a.stop(), () => {}); }
+}));
 
 // ---- export / import / team ----
 $('expBtn').onclick = () => el('a', null, { href: '/api/export', download: 'signbridge-dictionary.json' }).click();

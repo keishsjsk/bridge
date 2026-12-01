@@ -136,7 +136,10 @@ li{display:flex;justify-content:space-between;align-items:center;padding:6px 0;b
         <label>Видео: <input type="file" id="vidFiles" accept="video/*" multiple></label>
       </div>
       <div class="mut">Видео: имя файла = название жеста. На жест нужно 3–5 записей.</div>
-      <canvas id="replay" width="220" height="220" style="position:static;width:220px;height:220px;background:#000;margin-top:8px"></canvas>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+        <canvas id="replay" width="220" height="220" style="position:static;width:220px;height:220px;background:#000"></canvas>
+        <div id="dStage" class="stage" style="flex:1 1 220px;min-width:220px;height:240px"></div>
+      </div>
       <div id="dStatus" class="mut" role="status"></div>
       <div class="row">
         <button id="expBtn">Экспорт словаря</button>
