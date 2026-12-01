@@ -80,3 +80,24 @@ test('Segmenter', () => {
   for (let i = 0; i < 100; i++) out.push(s.push(moving(i)));
   assert.equal(out.findIndex(Boolean), 89);
 });
+
+test('Segmenter: fixed shape moving chin to forehead is motion, not stillness', () => {
+  const f = face();
+  const at = (y) => frameFeatures([hand(0.5, y)], f);
+  const s = new Segmenter(), out = [];
+  for (let i = 0; i < 12; i++) out.push(s.push(at(0.7 - i * 0.036)));
+  for (let i = 0; i < 9; i++) out.push(s.push(at(0.7 - 11 * 0.036)));
+  const segs = out.filter(Boolean);
+  assert.equal(segs.length, 1);
+  assert.ok(segs[0].length >= 10);
+});
+
+test('Segmenter: state resets after emit', () => {
+  const mv = (tag, i) => Array.from({ length: FRAME_LEN }, (_, j) => (j === 0 ? tag : 0) + (i % 2));
+  const s = new Segmenter({ maxFrames: 10 });
+  let first = null, second = null;
+  for (let i = 0; i < 10; i++) first = s.push(mv(100, i)) ?? first;
+  for (let i = 0; i < 10; i++) second = s.push(mv(200, i)) ?? second;
+  assert.ok(first && second);
+  assert.ok(second.every((fr) => fr[0] >= 200));
+});

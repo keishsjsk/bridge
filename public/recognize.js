@@ -78,9 +78,10 @@ export class Segmenter {
     this.idleFrames = 0;
     const prev = this.buf[this.buf.length - 1];
     if (prev) {
-      let s = 0;
-      for (let j = 0; j < 2 * SLOT; j++) if (!isPos(j)) s += Math.abs(frame[j] - prev[j]);
-      this.stillCount = s / (2 * SHAPE) < this.still ? this.stillCount + 1 : 0;
+      // Shape and face-relative position are measured separately so a fixed shape moving across the face still counts as motion.
+      let sh = 0, po = 0;
+      for (let j = 0; j < 2 * SLOT; j++) { const d = Math.abs(frame[j] - prev[j]); if (isPos(j)) po += 2 * d; else sh += d; }
+      this.stillCount = Math.max(sh / (2 * SHAPE), po / 12) < this.still ? this.stillCount + 1 : 0;
     }
     this.buf.push(frame);
     if (this.stillCount >= this.stillFrames) return this.#emit(this.stillCount);
