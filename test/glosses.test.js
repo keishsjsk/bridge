@@ -25,3 +25,13 @@ test('makeGlossMapper falls back on error', async () => {
 test('buildGlossInput round-trips', () => {
   assert.deepEqual(JSON.parse(buildGlossInput('a"b', signs)), { text: 'a"b', dictionary: signs });
 });
+
+test('makeGlossMapper success path: case-insensitive match, unknown gloss -> word, signs set', async () => {
+  const list = [{ gloss: 'Мен', kk: 'мен', ru: 'я' }];
+  let seen;
+  const run = async (input) => { seen = JSON.parse(input).dictionary; return env({ items: [{ gloss: ' мЕН ' }, { gloss: 'ufo' }, { word: 'дүкен' }] }); };
+  assert.deepEqual(await makeGlossMapper({ run })('я дүкен', list), [{ gloss: 'Мен' }, { word: 'ufo' }, { word: 'дүкен' }]);
+  assert.deepEqual(seen, list);
+  const empty = makeGlossMapper({ run: async () => env({ items: [] }) });
+  assert.deepEqual(await empty('я', list), [{ gloss: 'Мен' }]); // empty reply -> fallback
+});

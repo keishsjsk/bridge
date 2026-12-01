@@ -23,7 +23,7 @@ async function refresh() {
     const sl = el('div'); sl.style.cssText = 'width:100%;display:flex;gap:6px;flex-wrap:wrap;align-items:center';
     s.samples.forEach((m, i) => sl.append(
       el('span', `#${i + 1} (${m.frames.length} кадр., ${m.source === 'video' ? 'видео' : 'камера'})`),
-      el('button', '▶', { title: 'Показать запись', onclick: () => replay(s, m.frames) }),
+      el('button', '▶', { title: 'Показать запись', onclick: () => replay(s, m.frames, m.source === 'video' ? 15 : 30) }),
       el('button', 'Удалить', { onclick: () => delSample(m) })));
     li.append(sl); ul.append(li);
   }
@@ -158,10 +158,10 @@ const getAvatar = () => avatarP ??= import('./avatar.js').then(m => m.createAvat
   throw new Error(String(e?.message || e).startsWith('Не удалось загрузить 3D') ? e.message : 'Не удалось загрузить 3D-персонажа: ' + (e?.message || e));
 });
 let rseq = 0;
-function replay(s, frames) {
+function replay(s, frames, fps) {
   clearInterval(timer); let i = 0; const my = ++rseq;
   timer = setInterval(() => { if (i >= frames.length) clearInterval(timer); else drawFrame($('replay'), frames[i++]); }, 66);
-  getAvatar().then(a => { if (my === rseq) a.play([{ gloss: s.gloss, kk: s.kk, frames }], { speed: 1 }); }).catch(e => say(e.message, true));
+  getAvatar().then(a => { if (my === rseq) a.play([{ gloss: s.gloss, kk: s.kk, frames, fps }], { speed: 1 }); }).catch(e => say(e.message, true));
 }
 document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
   if (t.dataset.tab !== 'dictionary') { rseq++; avatarP?.then(a => a.stop(), () => {}); }

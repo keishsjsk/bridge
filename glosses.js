@@ -15,11 +15,11 @@ export function parseGlossReply(stdout, signs) {
   text = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
   const { items } = JSON.parse(text);
   if (!Array.isArray(items)) throw new Error('reply lacks items');
-  const known = new Set(signs.map((s) => s.gloss));
+  const known = new Map(signs.map((s) => [s.gloss.trim().toLowerCase(), s.gloss]));
   const out = [];
   for (const it of items) {
     const g = it?.gloss, w = it?.word;
-    if (typeof g === 'string' && g.trim()) out.push(known.has(g) ? { gloss: g } : { word: g });
+    if (typeof g === 'string' && g.trim()) out.push(known.has(g.trim().toLowerCase()) ? { gloss: known.get(g.trim().toLowerCase()) } : { word: g });
     else if (typeof w === 'string' && w.trim()) out.push({ word: w });
   }
   return out;
@@ -31,11 +31,11 @@ export function fallbackGlosses(text, signs) {
   return (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).map((w) => byWord.has(w) ? { gloss: byWord.get(w) } : { word: w });
 }
 
-export function makeGlossMapper({ run = runClaude, timeoutMs = 25000 } = {}) {
+export function makeGlossMapper({ run = runClaude, timeoutMs = 10000 } = {}) {
   let signs = [];
   const q = makeClaudeQueue({ prompt: PROMPT, parse: (out) => parseGlossReply(out, signs), run: (input, ms, prompt) => { signs = JSON.parse(input).dictionary; return run(input, ms, prompt); }, timeoutMs });
   // Own queue: a gloss call never waits behind sentence calls; `signs` is set when this call's turn starts, so parse sees the right dictionary.
   return async (text, list) => {
-    try { return await q(buildGlossInput(text, list)); } catch { return fallbackGlosses(text, list); }
+    try { const r = await q(buildGlossInput(text, list)); return r.length ? r : fallbackGlosses(text, list); } catch { return fallbackGlosses(text, list); }
   };
 }

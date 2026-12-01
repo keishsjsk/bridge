@@ -1,7 +1,7 @@
 """Builds the SignBridge avatar (stylized mascot, rigged, head-to-waist + arms + detailed hands).
 
-Run (set BLENDER_BIN to override the Blender path; always headless; use absolute paths):
-  blender --background --factory-startup --python tools/blender/build_avatar.py -- <abs>/public/avatar/avatar.glb [<abs previewDir>]
+Run (PowerShell, from the project folder; always headless; use absolute paths; adjust the blender.exe path if installed elsewhere):
+  & "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --factory-startup --python tools\blender\build_avatar.py -- "$PWD\public\avatar\avatar.glb" [<abs previewDir>]
 Prints AVATAR_OK <bytes>. With previewDir, also renders avatar-preview.png, avatar-hand.png, avatar-34.png there.
 
 Conventions

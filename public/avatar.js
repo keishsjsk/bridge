@@ -73,12 +73,12 @@ export async function createAvatar(container) {
   if (getComputedStyle(container).position === 'static') container.style.position = 'relative';
   container.appendChild(renderer.domElement);
   const camera = new THREE.PerspectiveCamera(30, 1, 0.05, 20);
-  // frame head-to-waist
+  // frame head-to-waist and the arms' full reach; distance depends on the aspect, so it is set in resize()
   const hy = head.getWorldPosition(new THREE.Vector3()).y, sy = bone('spine').getWorldPosition(new THREE.Vector3()).y;
   const top = hy + faceWidth * 1.2, bottom = sy - faceWidth * 1.4, mid = (top + bottom) / 2;
-  const dist = ((top - bottom) / 2) / Math.tan(THREE.MathUtils.degToRad(15)) * 1.1;
-  camera.position.set(0, mid, nose.z + dist);
-  camera.lookAt(0, mid, 0);
+  const S0 = sides.R;
+  const halfWidth = Math.abs(S0.upper.getWorldPosition(new THREE.Vector3()).x) + S0.upper.userData.restLen + S0.fore.userData.restLen + S0.hand.userData.restLen;
+  const tanHalf = Math.tan(THREE.MathUtils.degToRad(15));
 
   let disposed = false, frameReq = 0;
   const render = () => { if (!disposed) renderer.render(scene, camera); };
@@ -89,6 +89,9 @@ export async function createAvatar(container) {
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     camera.aspect = w / h;
+    const dist = Math.max(((top - bottom) / 2) / tanHalf, halfWidth / (tanHalf * camera.aspect)) * 1.1;
+    camera.position.set(0, mid, nose.z + dist);
+    camera.lookAt(0, mid, 0);
     camera.updateProjectionMatrix();
     requestRender();
   };
@@ -188,7 +191,7 @@ export async function createAvatar(container) {
       avatar.stop(false);
       const token = ++playToken;
       const live = () => token === playToken && !disposed;
-      const fps = FPS * (speed > 0 ? speed : 1);
+      const sp = speed > 0 ? speed : 1;
       for (const it of items || []) {
         if (!live()) return;
         let prev = snapshot();
@@ -203,6 +206,7 @@ export async function createAvatar(container) {
         sides.R.smooth = sides.L.smooth = null;
         await animate(BLEND, (t) => { setPose(frames[0]); blendFrom(prev, t / BLEND); });
         if (!live()) return;
+        const fps = (it.fps ?? FPS) * sp;
         await animate(frames.length / fps, (t) => setPose(frames[Math.min(frames.length - 1, Math.floor(t * fps))]));
       }
       if (!live()) return;

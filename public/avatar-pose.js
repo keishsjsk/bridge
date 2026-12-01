@@ -13,7 +13,8 @@ const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a
 const len = (a) => Math.hypot(a[0], a[1], a[2]);
 const unit = (a) => { const l = len(a); return l > 1e-9 ? mul(a, 1 / l) : null; };
 // image y down / MediaPipe z toward camera negative -> avatar y up / z toward viewer
-const flip = (x, y, z) => [x, -y, -z];
+// frameFeatures halves z (* 0.5), so undo it here
+const flip = (x, y, z) => [x, -y, -2 * z];
 
 export function framePose(frame) {
   const hasFace = frame[FRAME_LEN - 1] === 1;
@@ -56,12 +57,12 @@ export function palmBasis(points) {
 
 export function medoidSample(samples) {
   if (!samples.length) return null;
-  if (samples.length === 1) return samples[0].frames;
+  if (samples.length === 1) return samples[0];
   const rs = samples.map((s) => resample(s.frames, 16));
   let best = 0, bestSum = Infinity;
   rs.forEach((a, i) => {
     const sum = rs.reduce((t, b, j) => (i === j ? t : t + dtw(a, b)), 0);
     if (sum < bestSum) { bestSum = sum; best = i; }
   });
-  return samples[best].frames;
+  return samples[best];
 }

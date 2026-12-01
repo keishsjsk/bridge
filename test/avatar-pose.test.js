@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FRAME_LEN } from '../public/recognize.js';
+import { FRAME_LEN, frameFeatures } from '../public/recognize.js';
+import { FACE } from '../public/recognize.js';
 import { framePose, solveTwoBone, palmBasis, medoidSample, DEFAULT_WRIST } from '../public/avatar-pose.js';
 
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, `${a} != ${b}`);
@@ -23,6 +24,7 @@ test('y flips up, z clamps, face flag 0 gives default wrist', () => {
   assert.equal(framePose(frame(0.5, 1, 0)).R.wrist[1], -1);
   near(framePose(frame(0, 0, -5)).R.wrist[2], 0.3);
   near(framePose(frame(0, 0, 5)).R.wrist[2], -0.3);
+  near(framePose(frame(0, 0, -0.1)).R.wrist[2], 0.2); // z doubled back
   assert.deepEqual(framePose(frame(1, 1, 1, 0)).R.wrist, DEFAULT_WRIST);
 });
 test('solveTwoBone reach and bone lengths', () => {
@@ -59,7 +61,19 @@ test('palmBasis degenerate -> identity, framePose finite', () => {
 test('medoidSample', () => {
   const mk = (v) => ({ frames: Array.from({ length: 5 }, () => new Array(FRAME_LEN).fill(v)) });
   const a = mk(0.1), b = mk(0.11), c = mk(5);
-  assert.ok([a.frames, b.frames].includes(medoidSample([a, b, c])));
-  assert.equal(medoidSample([a]), a.frames);
+  assert.ok([a, b].includes(medoidSample([a, b, c])));
+  assert.equal(medoidSample([a]), a);
   assert.equal(medoidSample([]), null);
+});
+
+test('frameFeatures -> framePose round trip (layout guard)', () => {
+  const lm = Array.from({ length: 21 }, (_, i) => ({ x: 0.5 + i * 0.01, y: 0.6 - i * 0.02, z: -i * 0.01 }));
+  lm[0] = { x: 0.5, y: 0.6, z: 0 }; lm[9] = { x: 0.5, y: 0.5, z: 0 }; // hand size s = 0.1
+  const face = Array.from({ length: 500 }, () => ({ x: 0.5, y: 0.3, z: 0 }));
+  for (const [k, p] of Object.entries(FACE)) face[p] = { x: 0.5 + (k === 'right' ? 0.1 : k === 'left' ? -0.1 : 0), y: 0.3, z: 0 };
+  const R = framePose(frameFeatures([{ side: 'Right', lm }], face)).R;
+  // face width 0.2; wrist (0.5, 0.6) vs nose (0.5, 0.3): 1.5 widths below the nose
+  nearV(R.wrist, [0, -1.5, 0]);
+  // tip lm[8]: dx 0.08/0.1, dy up 0.16/0.1, z toward the camera 0.08/0.1 -> +z
+  nearV(R.points[8], [0.8, 1.6, 0.8]);
 });

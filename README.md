@@ -20,7 +20,7 @@
    ```
 
    (если PowerShell не даёт запустить — `node start.js`).
-5. Откройте в **Chrome** http://localhost:5173. При первом запуске нужен интернет: скачаются модели распознавания и библиотека three.js для 3D-персонажа.
+5. Откройте в **Chrome** http://localhost:5173. При первом запуске нужен интернет: скачаются модели распознавания. Пока есть интернет, откройте один раз вкладку «Речь → жесты» — скачается библиотека three.js для 3D-персонажа.
 6. Перед каждой работой: остановите сервер (Ctrl+C) → `git pull` → `npm start`.
 
 Подробности для тренера и демо-ноутбука — ниже.
@@ -107,13 +107,13 @@ git push
 
 ## Как пересобрать 3D-персонажа (для разработчиков)
 
-Персонаж строится скриптом `tools/blender/build_avatar.py` в Blender 5.3 (путь `C:\Program Files\Blender Foundation\Blender 5.3`; другой путь задайте переменной `BLENDER_BIN`). Из папки проекта:
+Персонаж строится скриптом `tools/blender/build_avatar.py` в Blender 5.3. Из папки проекта в PowerShell:
 
-```
-blender --background --factory-startup --python tools/blender/build_avatar.py -- <полный путь>/public/avatar/avatar.glb
+```powershell
+& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --factory-startup --python tools\blender\build_avatar.py -- "$PWD\public\avatar\avatar.glb"
 ```
 
-Скрипт напечатает `AVATAR_OK`. Результат — файл `public/avatar/avatar.glb`, его нужно закоммитить. Если добавить в конец команды ещё один путь к папке, скрипт положит туда картинки предпросмотра.
+Если Blender установлен в другую папку, замените путь к `blender.exe`. Скрипт напечатает `AVATAR_OK <размер>`. Результат — файл `public/avatar/avatar.glb`, его нужно закоммитить. Если добавить в конец команды ещё один путь к папке, скрипт положит туда картинки предпросмотра.
 
 После `git pull` всегда перезапускайте сервер (Ctrl+C → `npm start`), иначе новые файлы не подхватятся.
 

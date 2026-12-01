@@ -4,6 +4,7 @@ import { medoidSample } from './avatar-pose.js';
 const $ = id => document.getElementById(id);
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const status = t => { $('ssStatus').textContent = t; };
+const addStatus = t => status($('ssStatus').textContent ? $('ssStatus').textContent + ' · ' + t : t); // keep «Нет в словаре»
 
 let avatar = null, avatarP = null, last = null, seq = 0;
 // Dynamic import: if three.js can't load, only the 3D part fails; text -> glosses and captions keep working.
@@ -12,25 +13,25 @@ const getAvatar = () => avatarP ??= import('./avatar.js').then(m => m.createAvat
   throw new Error(String(e?.message || e).startsWith('Не удалось загрузить 3D') ? e.message : 'Не удалось загрузить 3D-персонажа: ' + (e?.message || e));
 });
 
-const cache = new Map(); // sign id -> { key: joined sample ids, frames }
-function framesOf(s) {
+const cache = new Map(); // sign id -> { key: joined sample ids, m: medoid sample }
+function medoidOf(s) {
   if (!s.samples.length) return null;
   const key = s.samples.map(x => x.id).join(); // ids, not count: delete+add keeps the count
   const c = cache.get(s.id);
-  if (c?.key === key) return c.frames;
-  const frames = medoidSample(s.samples);
-  cache.set(s.id, { key, frames });
-  return frames;
+  if (c?.key === key) return c.m;
+  const m = medoidSample(s.samples);
+  cache.set(s.id, { key, m });
+  return m;
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function play(items) {
   const my = ++seq;
   let a = null;
-  try { a = await getAvatar(); } catch (e) { if (my === seq) status(e.message); }
+  try { a = await getAvatar(); } catch (e) { if (my === seq) addStatus(e.message); }
   if (my !== seq) return;
   $('ssCaption').textContent = '';
-  if (a) await a.play(items, { speed: +$('ssSpeed').value, onItem: it => { $('ssCaption').textContent = it.kk ?? it.word; } }).catch(e => { if (my === seq) status(e.message); });
+  if (a) await a.play(items, { speed: +$('ssSpeed').value, onItem: it => { $('ssCaption').textContent = it.kk ?? it.word; } }).catch(e => { if (my === seq) addStatus(e.message); });
   else for (const it of items) { if (my !== seq) return; $('ssCaption').textContent = it.kk ?? it.word; await sleep(1000 / +$('ssSpeed').value); }
   if (my === seq) $('ssCaption').textContent = '';
 }
@@ -50,10 +51,10 @@ async function show() {
   last = items.map(it => {
     const s = it.gloss != null && byGloss.get(it.gloss);
     if (!s) return { word: it.word ?? it.gloss };
-    const frames = framesOf(s);
-    return frames ? { gloss: s.gloss, kk: s.kk, frames } : { word: s.kk };
+    const m = medoidOf(s);
+    return m ? { gloss: s.gloss, kk: s.kk, frames: m.frames, fps: m.source === 'video' ? 15 : 30 } : { word: s.kk };
   });
-  const miss = items.filter(it => it.word != null).map(it => it.word);
+  const miss = last.filter(it => it.frames == null).map(it => it.word);
   status(miss.length ? 'Нет в словаре: ' + miss.join(', ') : '');
   play(last);
 }
@@ -89,7 +90,7 @@ if (!SR) {
     };
     sr.onerror = e => {
       if (e.error === 'no-speech' || e.error === 'aborted') return;
-      setMic(false); status('Ошибка микрофона: ' + e.error);
+      setMic(false); status('Ошибка микрофона: ' + (e.error === 'network' ? 'нет связи с сервисом распознавания (нужен интернет)' : e.error));
     };
     sr.onend = () => { if (listening) sr.start(); };
     sr.start(); setMic(true); status('Слушаю…');
