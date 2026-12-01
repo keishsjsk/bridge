@@ -1,0 +1,82 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { FACE, FRAME_LEN, frameFeatures, resample, dtw, classify, Segmenter } from '../public/recognize.js';
+
+const hand = (dx = 0, dy = 0, side = 'Right') => ({ side, lm: Array.from({ length: 21 }, (_, i) => ({ x: i * 0.01 + dx, y: i * 0.02 + dy, z: 0.01 * i })) });
+const face = (w = 0.2) => {
+  const f = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.5, z: 0 }));
+  f[FACE.left] = { x: 0.5 - w / 2, y: 0.5, z: 0 };
+  f[FACE.right] = { x: 0.5 + w / 2, y: 0.5, z: 0 };
+  return f;
+};
+const finite = (a) => a.every(Number.isFinite);
+const rep = (f, n = 8) => Array.from({ length: n }, () => f);
+
+test('constants', () => assert.equal(FRAME_LEN, 139));
+
+test('shape is translation-invariant, position part follows the face', () => {
+  const a = frameFeatures([hand(0, 0)], face());
+  const b = frameFeatures([hand(0.3, 0.1)], face());
+  assert.equal(a.length, FRAME_LEN);
+  a.slice(0, 63).forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-9));
+  assert.notDeepEqual(a.slice(63, 69), b.slice(63, 69)); // slot 0 position part (hand 0 = Right in slot 0)
+});
+
+test('chin vs forehead differ in dtw more than two chin copies', () => {
+  const at = (y) => { const f = face(); return frameFeatures([hand(0.5, y)], f); };
+  const chin = rep(at(0.7)), chin2 = rep(at(0.7)), fore = rep(at(0.3));
+  assert.ok(dtw(chin, fore) > dtw(chin, chin2));
+});
+
+test('face = null gives finite zeros-flag frame', () => {
+  const f = frameFeatures([hand()], null);
+  assert.equal(f.length, FRAME_LEN);
+  assert.equal(f[FRAME_LEN - 1], 0);
+  assert.ok(finite(f));
+  assert.ok(f.slice(63, 69).every((v) => v === 0));
+  assert.ok(finite(frameFeatures([], face(0))));
+  assert.ok(finite(frameFeatures([hand()], face(0))));
+});
+
+test('resample', () => {
+  const fr = [[0, 0], [1, 2], [2, 4]];
+  const r = resample(fr, 16);
+  assert.equal(r.length, 16);
+  assert.deepEqual(r[0], fr[0]);
+  assert.deepEqual(r[15], fr[2]);
+});
+
+test('dtw', () => {
+  const mk = (n, f) => Array.from({ length: n }, (_, i) => Array.from({ length: FRAME_LEN }, (_, j) => f(i / (n - 1), j)));
+  const x = mk(16, (t, j) => (j < 63 ? t : 0));
+  const stretched = mk(24, (t, j) => (j < 63 ? t : 0));
+  const other = mk(16, (t, j) => (j < 63 ? 1 - t : 0));
+  assert.equal(dtw(x, x), 0);
+  assert.ok(dtw(x, resample(stretched, 16)) < dtw(x, other));
+});
+
+test('classify', () => {
+  const mk = (f) => Array.from({ length: 10 }, (_, i) => Array.from({ length: FRAME_LEN }, (_, j) => f(i / 9, j)));
+  const A = mk((t, j) => (j < 63 ? t : 0)), B = mk((t, j) => (j < 63 ? 1 - t : 0));
+  assert.equal(classify(A, []), null);
+  const signs = [{ gloss: 'A', samples: [{ frames: A }] }, { gloss: 'B', samples: [{ frames: B }] }];
+  const noisy = A.map((f, i) => f.map((v, j) => v + ((i + j) % 3) * 0.01));
+  assert.equal(classify(noisy, signs).gloss, 'A');
+});
+
+test('Segmenter', () => {
+  const moving = (i) => Array.from({ length: FRAME_LEN }, () => (i % 2 ? 1 : 0));
+  const still = moving(9);
+  let s = new Segmenter(), out = [];
+  for (let i = 0; i < 10; i++) out.push(s.push(moving(i)));
+  for (let i = 0; i < 9; i++) out.push(s.push(still));
+  assert.equal(out.filter(Boolean).length, 1);
+  s = new Segmenter(); out = [];
+  for (let i = 0; i < 3; i++) out.push(s.push(moving(i)));
+  out.push(s.push(null));
+  assert.equal(out.filter(Boolean).length, 0);
+  assert.equal(s.idleFrames, 1);
+  s = new Segmenter(); out = [];
+  for (let i = 0; i < 100; i++) out.push(s.push(moving(i)));
+  assert.equal(out.findIndex(Boolean), 89);
+});

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, isValidFrames } from './db.js';
+import { FRAME_LEN } from './public/recognize.js';
 import { makeSentence } from './sentence.js';
 import { loadDictionary, saveDictionary } from './dictsync.js';
 
@@ -138,7 +139,7 @@ export function createServer({ db, sentence, cacheDir, dictFile, fetchImpl = fet
     }
     if (is('POST', /^\/api\/signs\/(\d+)\/samples$/)) {
       const b = await readJson(req);
-      if (!b || !isValidFrames(b.frames) || !['camera', 'video'].includes(b.source)) throw new HttpError(400, 'invalid frames or source');
+      if (!b || !isValidFrames(b.frames, FRAME_LEN) || !['camera', 'video'].includes(b.source)) throw new HttpError(400, 'invalid frames or source');
       let out;
       try { out = db.addSample(Number(p[1]), b); } catch (e) {
         if (/FOREIGN KEY/.test(e.message)) throw new HttpError(404, 'sign not found');
@@ -163,7 +164,7 @@ export function createServer({ db, sentence, cacheDir, dictFile, fetchImpl = fet
     if (is('GET', /^\/api\/export$/)) return send(200, db.exportAll(), { 'Content-Disposition': 'attachment; filename=signbridge-dictionary.json' });
     if (is('POST', /^\/api\/import$/)) {
       let out;
-      try { out = db.importAll(await readJson(req)); } catch (e) {
+      try { out = db.importAll(await readJson(req), FRAME_LEN); } catch (e) {
         if (e instanceof HttpError) throw e;
         throw new HttpError(400, e.message);
       }
@@ -212,7 +213,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const db = openDb(path.join(ROOT, 'data', 'signbridge.db'));
   const dictFile = path.join(ROOT, 'dictionary', 'signbridge-dictionary.json');
   try {
-    const n = loadDictionary(db, dictFile);
+    const n = loadDictionary(db, dictFile, FRAME_LEN);
     if (n) console.log(`Словарь загружен: ${n.signs} жестов, ${n.samples} записей`);
   } catch (e) {
     console.error(e.message);

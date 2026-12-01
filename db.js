@@ -27,8 +27,8 @@ export function openDb(path) {
     d.exec('BEGIN');
     try { const r = fn(); d.exec('COMMIT'); return r; } catch (e) { d.exec('ROLLBACK'); throw e; }
   };
-  const checkFrames = (frames) => {
-    if (!isValidFrames(frames)) throw new Error('invalid frames');
+  const checkFrames = (frames, frameLen) => {
+    if (!isValidFrames(frames, frameLen)) throw new Error('invalid frames');
   };
 
   const listSigns = () => {
@@ -56,11 +56,11 @@ export function openDb(path) {
   };
 
   // Validate the whole file first so nothing is touched on bad input.
-  const checkData = (data) => {
+  const checkData = (data, frameLen) => {
     if (!data || !Array.isArray(data.signs)) throw new Error('invalid dictionary');
     for (const s of data.signs) {
       if (!s || !s.gloss || typeof s.kk !== 'string' || typeof s.ru !== 'string') throw new Error('invalid sign');
-      for (const sm of s.samples ?? []) checkFrames(sm.frames);
+      for (const sm of s.samples ?? []) checkFrames(sm.frames, frameLen);
     }
   };
 
@@ -107,12 +107,12 @@ export function openDb(path) {
       return { days: [...days].sort(([a], [b]) => (a < b ? -1 : 1)).map(([day, b]) => ({ day, ...out(b) })), totals: out(totals) };
     },
     exportAll: () => ({ version: 1, signs: listSigns() }),
-    importAll(data) {
-      checkData(data);
+    importAll(data, frameLen) {
+      checkData(data, frameLen);
       return tx(() => merge(data));
     },
-    replaceDictionary(data) {
-      checkData(data);
+    replaceDictionary(data, frameLen) {
+      checkData(data, frameLen);
       return tx(() => { d.exec('DELETE FROM sign_samples; DELETE FROM signs'); return merge(data); });
     },
   };

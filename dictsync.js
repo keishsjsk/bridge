@@ -13,10 +13,10 @@ export function serializeDictionary(data) {
   return `{"version":1,"signs":[${signs.length ? '\n' + signs.join(',\n') + '\n' : ''}]}\n`;
 }
 
-export function loadDictionary(db, file) {
+export function loadDictionary(db, file, frameLen) {
   if (!fs.existsSync(file)) return null;
   try {
-    return db.replaceDictionary(JSON.parse(fs.readFileSync(file, 'utf8')));
+    return db.replaceDictionary(JSON.parse(fs.readFileSync(file, 'utf8')), frameLen);
   } catch (e) {
     throw new Error(`Словарь ${file} повреждён или некорректен: ${e.message}`);
   }

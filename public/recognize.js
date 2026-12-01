@@ -1,0 +1,90 @@
+// Pure recognition core: face-relative features, DTW, few-shot kNN, motion segmenter. No DOM globals.
+export const FACE = { nose: 1, chin: 152, forehead: 10, left: 234, right: 454 };
+const SHAPE = 63, SLOT = SHAPE + 6;
+export const FRAME_LEN = 2 * SLOT + 1;
+
+export function frameFeatures(hands, face) {
+  const sorted = [...hands].sort((a, b) => (a.side < b.side ? -1 : 1));
+  const fw = face ? Math.hypot(face[FACE.right].x - face[FACE.left].x, face[FACE.right].y - face[FACE.left].y) || 1 : 1;
+  const out = [];
+  for (let h = 0; h < 2; h++) {
+    const lm = sorted[h]?.lm;
+    if (!lm) { for (let i = 0; i < SLOT; i++) out.push(0); continue; }
+    const w = lm[0], s = Math.hypot(lm[9].x - w.x, lm[9].y - w.y) || 1;
+    for (const p of lm) out.push((p.x - w.x) / s, (p.y - w.y) / s, (p.z - w.z) / s * 0.5);
+    if (!face) { for (let i = 0; i < 6; i++) out.push(0); continue; }
+    const n = face[FACE.nose];
+    for (const p of [lm[0], lm[8]]) out.push((p.x - n.x) / fw, (p.y - n.y) / fw, (p.z - n.z) / fw * 0.5);
+  }
+  out.push(face ? 1 : 0);
+  return out;
+}
+
+export function resample(frames, n = 16) {
+  const m = frames.length;
+  return Array.from({ length: n }, (_, i) => {
+    const t = n === 1 ? 0 : (i * (m - 1)) / (n - 1), lo = Math.floor(t), hi = Math.min(lo + 1, m - 1), f = t - lo;
+    return frames[lo].map((v, j) => v + (frames[hi][j] - v) * f);
+  });
+}
+
+const isPos = (j) => j < 2 * SLOT && j % SLOT >= SHAPE;
+function cost(a, b) {
+  let s = 0;
+  for (let j = 0; j < a.length; j++) { const d = (a[j] - b[j]) * (isPos(j) ? 2 : 1); s += d * d; }
+  return Math.sqrt(s / a.length);
+}
+
+export function dtw(a, b, window = 4) {
+  const n = a.length, m = b.length, w = Math.max(window, Math.abs(n - m));
+  const D = Array.from({ length: n + 1 }, () => new Float64Array(m + 1).fill(Infinity));
+  const L = Array.from({ length: n + 1 }, () => new Float64Array(m + 1));
+  D[0][0] = 0;
+  for (let i = 1; i <= n; i++) {
+    for (let j = Math.max(1, i - w); j <= Math.min(m, i + w); j++) {
+      const c = cost(a[i - 1], b[j - 1]);
+      let p = D[i - 1][j - 1], l = L[i - 1][j - 1];
+      if (D[i - 1][j] < p) { p = D[i - 1][j]; l = L[i - 1][j]; }
+      if (D[i][j - 1] < p) { p = D[i][j - 1]; l = L[i][j - 1]; }
+      D[i][j] = p + c; L[i][j] = l + 1;
+    }
+  }
+  return D[n][m] / L[n][m];
+}
+
+export function classify(segment, signs, k = 3) {
+  const seg = resample(segment, 16), near = [];
+  for (const s of signs) for (const sm of s.samples) near.push({ gloss: s.gloss, d: dtw(seg, resample(sm.frames, 16)) });
+  if (!near.length) return null;
+  near.sort((x, y) => x.d - y.d);
+  const top = near.slice(0, k), votes = {};
+  for (const x of top) votes[x.gloss] = (votes[x.gloss] || 0) + 1 / (x.d + 1e-6);
+  const gloss = Object.keys(votes).sort((x, y) => votes[y] - votes[x])[0];
+  return { gloss, d: Math.min(...top.filter((x) => x.gloss === gloss).map((x) => x.d)) };
+}
+
+export class Segmenter {
+  constructor({ still = 0.02, stillFrames = 9, minFrames = 6, maxFrames = 90 } = {}) {
+    Object.assign(this, { still, stillFrames, minFrames, maxFrames });
+    this.buf = []; this.stillCount = 0; this.idleFrames = 0;
+  }
+  #emit(trim = 0) {
+    const seg = this.buf.slice(0, this.buf.length - trim);
+    this.buf = []; this.stillCount = 0;
+    return seg.length >= this.minFrames ? seg : null;
+  }
+  push(frame) {
+    if (!frame) { this.idleFrames++; return this.buf.length ? this.#emit() : null; }
+    this.idleFrames = 0;
+    const prev = this.buf[this.buf.length - 1];
+    if (prev) {
+      let s = 0;
+      for (let j = 0; j < 2 * SLOT; j++) if (!isPos(j)) s += Math.abs(frame[j] - prev[j]);
+      this.stillCount = s / (2 * SHAPE) < this.still ? this.stillCount + 1 : 0;
+    }
+    this.buf.push(frame);
+    if (this.stillCount >= this.stillFrames) return this.#emit(this.stillCount);
+    if (this.buf.length >= this.maxFrames) return this.#emit();
+    return null;
+  }
+}

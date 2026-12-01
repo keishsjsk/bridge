@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { openDb } from '../db.js';
 import { createServer } from '../server.js';
 
-const frames = Array.from({ length: 5 }, () => [0.1, 0.2, 0.3]);
+const frames = Array.from({ length: 5 }, () => Array(139).fill(0.1));
 
 async function start(sentence = async () => ({ kk: 'a', ru: 'b' }), dictFile) {
   const db = openDb(':memory:');
