@@ -1,4 +1,4 @@
-"""Builds the SignBridge avatar (stylized mascot, rigged, head-to-waist + arms + detailed hands).
+r"""Builds the SignBridge avatar (stylized mascot, rigged, head-to-waist + arms + detailed hands).
 
 Run (PowerShell, from the project folder; always headless; use absolute paths; adjust the blender.exe path if installed elsewhere):
   & "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --factory-startup --python tools\blender\build_avatar.py -- "$PWD\public\avatar\avatar.glb" [<abs previewDir>]
