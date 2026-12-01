@@ -1,8 +1,142 @@
-// Camera and microphone only work on https or localhost, so serve the page on localhost.
-const http = require('http'), fs = require('fs'), path = require('path');
-const PORT = 5173;
-http.createServer((req, res) => {
-  if (req.url !== '/' && req.url !== '/index.html') { res.writeHead(404); return res.end(); }
-  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-  fs.createReadStream(path.join(__dirname, 'index.html')).pipe(res);
-}).listen(PORT, '127.0.0.1', () => console.log(`SignBridge: http://localhost:${PORT}`));
+// Camera and microphone only work on https or localhost, so serve on 127.0.0.1 only.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { openDb, isValidFrames } from './db.js';
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC = path.join(ROOT, 'public');
+const MAX_BODY = 5 * 1024 * 1024;
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8' };
+const SESSION_RE = /^[a-z0-9-]{8,64}$/i;
+
+class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+const str = (v) => typeof v === 'string' && v.trim().length > 0 && v.trim().length <= 100;
+
+function readJson(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => { size += c.length; if (size <= MAX_BODY) chunks.push(c); }); // keep draining so the 413 can be delivered
+    req.on('error', reject);
+    req.on('end', () => {
+      if (size > MAX_BODY) return reject(new HttpError(413, 'body too large'));
+      if (size === 0) return resolve(undefined);
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { reject(new HttpError(400, 'bad json')); }
+    });
+  });
+}
+
+function signBody(b) {
+  if (!b || !str(b.gloss) || !str(b.kk) || !str(b.ru)) throw new HttpError(400, 'gloss, kk, ru must be non-empty strings up to 100 chars');
+  return { gloss: b.gloss.trim(), kk: b.kk.trim(), ru: b.ru.trim() };
+}
+
+export function createServer({ db, sentence }) {
+  const hits = new Map(); // sessionId -> timestamps within the last minute
+  const limited = (id) => {
+    const now = Date.now();
+    const recent = (hits.get(id) ?? []).filter((t) => now - t < 60000);
+    if (recent.length >= 120) { hits.set(id, recent); return true; }
+    recent.push(now);
+    hits.set(id, recent);
+    return false;
+  };
+
+  const staticFile = (req, res, pathname) => {
+    let rel;
+    try { rel = decodeURIComponent(pathname); } catch { throw new HttpError(404, 'not found'); }
+    const file = path.resolve(PUBLIC, '.' + (rel === '/' ? '/index.html' : rel));
+    if (!file.startsWith(PUBLIC + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) throw new HttpError(404, 'not found');
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] ?? 'application/octet-stream' });
+    fs.createReadStream(file).pipe(res);
+  };
+
+  const api = async (req, res, pathname) => {
+    const send = (status, body, headers = {}) => {
+      if (body === undefined) { res.writeHead(status, headers); return res.end(); }
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...headers });
+      res.end(JSON.stringify(body));
+    };
+    const m = req.method;
+    let p;
+    const is = (method, re) => m === method && (p = re.exec(pathname));
+
+    if (is('GET', /^\/api\/signs$/)) return send(200, db.listSigns());
+    if (is('POST', /^\/api\/signs$/)) {
+      try { return send(201, db.createSign(signBody(await readJson(req)))); } catch (e) { throw dup(e); }
+    }
+    if (is('PUT', /^\/api\/signs\/(\d+)$/)) {
+      const body = signBody(await readJson(req));
+      let ok;
+      try { ok = db.updateSign(Number(p[1]), body); } catch (e) { throw dup(e); }
+      if (!ok) throw new HttpError(404, 'sign not found');
+      return send(200, { ok: true });
+    }
+    if (is('DELETE', /^\/api\/signs\/(\d+)$/)) {
+      if (!db.deleteSign(Number(p[1]))) throw new HttpError(404, 'sign not found');
+      return send(200, { ok: true });
+    }
+    if (is('POST', /^\/api\/signs\/(\d+)\/samples$/)) {
+      const b = await readJson(req);
+      if (!b || !isValidFrames(b.frames) || !['camera', 'video'].includes(b.source)) throw new HttpError(400, 'invalid frames or source');
+      try { return send(201, db.addSample(Number(p[1]), b)); } catch (e) {
+        if (/FOREIGN KEY/.test(e.message)) throw new HttpError(404, 'sign not found');
+        throw e;
+      }
+    }
+    if (is('DELETE', /^\/api\/samples\/(\d+)$/)) {
+      if (!db.deleteSample(Number(p[1]))) throw new HttpError(404, 'sample not found');
+      return send(200, { ok: true });
+    }
+    if (is('POST', /^\/api\/event$/)) {
+      const b = await readJson(req);
+      if (!b || typeof b.sessionId !== 'string' || !SESSION_RE.test(b.sessionId)) throw new HttpError(400, 'bad sessionId');
+      if (limited(b.sessionId)) throw new HttpError(429, 'rate limit');
+      try { db.addEvent(b); } catch { throw new HttpError(400, 'bad event'); }
+      return send(204);
+    }
+    if (is('GET', /^\/api\/stats$/)) return send(200, db.stats());
+    if (is('GET', /^\/api\/export$/)) return send(200, db.exportAll(), { 'Content-Disposition': 'attachment; filename=signbridge-dictionary.json' });
+    if (is('POST', /^\/api\/import$/)) {
+      try { return send(200, db.importAll(await readJson(req))); } catch (e) {
+        if (e instanceof HttpError) throw e;
+        throw new HttpError(400, e.message);
+      }
+    }
+    if (is('POST', /^\/api\/sentence$/)) {
+      const g = (await readJson(req))?.glosses;
+      if (!Array.isArray(g) || g.length < 1 || g.length > 30 || !g.every((x) => typeof x === 'string' && x.length <= 100)) throw new HttpError(400, 'glosses: 1-30 strings up to 100 chars');
+      try { return send(200, await sentence(g)); } catch (e) { throw new HttpError(502, e.message); }
+    }
+    throw new HttpError(404, 'not found');
+  };
+
+  const dup = (e) => (e instanceof HttpError ? e : /duplicate gloss|UNIQUE/.test(e.message) ? new HttpError(409, 'duplicate gloss') : e);
+
+  return http.createServer(async (req, res) => {
+    try {
+      const { pathname } = new URL(req.url, 'http://x');
+      if (pathname.startsWith('/api/')) return await api(req, res, pathname);
+      if (req.method !== 'GET') throw new HttpError(404, 'not found');
+      staticFile(req, res, pathname);
+    } catch (e) {
+      const status = e.status ?? 500;
+      if (status === 500) console.error(e);
+      if (res.headersSent) return res.end();
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: status === 500 ? 'internal error' : e.message }));
+    }
+  });
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  fs.mkdirSync(path.join(ROOT, 'data'), { recursive: true });
+  const db = openDb(path.join(ROOT, 'data', 'signbridge.db'));
+  const sentence = async () => { throw new Error('sentence not configured'); }; // replaced in Task 3
+  createServer({ db, sentence }).listen(5173, '127.0.0.1', () => console.log('SignBridge: http://localhost:5173'));
+}
