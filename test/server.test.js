@@ -26,6 +26,8 @@ test('static files and traversal', async () => {
   const r = await s.call('GET', '/');
   assert.equal(r.status, 200);
   assert.match(r.headers.get('content-type'), /text\/html/);
+  assert.equal(r.headers.get('x-frame-options'), 'DENY');
+  assert.match(r.headers.get('content-security-policy'), /frame-ancestors 'none'/);
   assert.equal((await s.call('GET', '/../server.js')).status, 404);
   assert.equal((await s.call('GET', '/%2e%2e/server.js')).status, 404);
   await s.close();

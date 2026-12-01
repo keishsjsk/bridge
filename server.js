@@ -73,7 +73,7 @@ export function createServer({ db, sentence, cacheDir, dictFile, fetchImpl = fet
     try { rel = decodeURIComponent(pathname); } catch { throw new HttpError(404, 'not found'); }
     const file = path.resolve(PUBLIC, '.' + (rel === '/' ? '/index.html' : rel));
     if (!file.startsWith(PUBLIC + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) throw new HttpError(404, 'not found');
-    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] ?? 'application/octet-stream' });
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] ?? 'application/octet-stream', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "frame-ancestors 'none'" });
     fs.createReadStream(file).on('error', (e) => {
       console.error(e);
       res.destroy(); // headers are already sent
@@ -212,14 +212,22 @@ export function main() {
   fs.mkdirSync(path.join(ROOT, 'data'), { recursive: true });
   const db = openDb(path.join(ROOT, 'data', 'signbridge.db'));
   const dictFile = path.join(ROOT, 'dictionary', 'signbridge-dictionary.json');
-  try {
-    const n = loadDictionary(db, dictFile, FRAME_LEN);
-    if (n) console.log(`Словарь загружен: ${n.signs} жестов, ${n.samples} записей`);
-  } catch (e) {
-    console.error(e.message);
+  const server = createServer({ db, sentence: makeSentence({}), dictFile, cacheDir: path.join(ROOT, 'data', 'mediapipe') });
+  server.on('error', (e) => {
+    console.error(e.code === 'EADDRINUSE' ? 'Порт 5173 занят — возможно, SignBridge уже запущен' : e.message);
     process.exit(1);
-  }
-  createServer({ db, sentence: makeSentence({}), dictFile, cacheDir: path.join(ROOT, 'data', 'mediapipe') }).listen(5173, '127.0.0.1', () => console.log('SignBridge: http://localhost:5173'));
+  });
+  // Listen first: a second `npm start` must fail before it replaces the DB from the file.
+  server.listen(5173, '127.0.0.1', () => {
+    try {
+      const n = loadDictionary(db, dictFile, FRAME_LEN);
+      if (n) console.log(`Словарь загружен: ${n.signs} жестов, ${n.samples} записей`);
+    } catch (e) {
+      console.error(e.message);
+      process.exit(1);
+    }
+    console.log('SignBridge: http://localhost:5173');
+  });
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

@@ -1,4 +1,4 @@
-import { api, onFrame, reloadSigns, getLandmarkers, setBusy, toHands } from './app.js';
+import { api, logEvent, onFrame, reloadSigns, getLandmarkers, setBusy, toHands } from './app.js';
 import { frameFeatures } from './recognize.js';
 const $ = id => document.getElementById(id);
 const MIN = 5, MAX = 120;
@@ -62,12 +62,12 @@ onFrame((hands, face) => {
   const main = $('video'), pv = $('dPreview');
   if (pv.srcObject !== main.srcObject) { pv.srcObject = main.srcObject; pv.play().catch(() => {}); pv.className = main.className; }
   $('dHint').classList.toggle('hidden', !!main.srcObject);
-  if (recording && hands.length && recording.length < MAX) { if (face) recording.push(frameFeatures(hands, face)); else noFace++; }
+  if (recording && hands.length && recording.length < MAX) { if (face) recording.push(frameFeatures(hands, face, main.videoWidth / main.videoHeight)); else noFace++; }
   if (recording && recording.length >= MAX) stopRec();
 });
 const startRec = e => {
   if (!$('recSign').value) return say('Сначала создайте жест', true);
-  if (!$('video').srcObject) return say('Включите камеру на вкладке «Жесты → текст»', true);
+  if (!$('video').srcObject) return say('Нажмите «Включить камеру»', true);
   e.target.setPointerCapture?.(e.pointerId);
   recording = []; noFace = 0; $('recBtn').classList.add('on'); say('Запись… держите кнопку');
 };
@@ -103,7 +103,7 @@ async function framesFromVideo(file) {
       const hands = toHands(lm.hand.detectForVideo(v, ts));
       if (!hands.length) continue;
       const fl = lm.face.detectForVideo(v, ts).faceLandmarks[0];
-      if (fl) all.push(frameFeatures(hands, fl)); else skipped++;
+      if (fl) all.push(frameFeatures(hands, fl, v.videoWidth / v.videoHeight)); else skipped++;
     }
     const bad = faceCheck(all.length, skipped);
     if (bad) throw new Error(bad);
@@ -115,7 +115,8 @@ async function framesFromVideo(file) {
 $('vidFiles').onchange = async e => {
   const files = [...e.target.files]; e.target.value = '';
   const out = [];
-  for (const f of files) {
+  $('vidFiles').disabled = $('recBtn').disabled = true;
+  try { for (const f of files) {
     const gloss = f.name.replace(/\.[^.]+$/, '').trim(), s = signs.find(x => x.gloss.trim().toLowerCase() === gloss.toLowerCase());
     say(`Обрабатываю ${f.name}…`);
     try {
@@ -124,7 +125,7 @@ $('vidFiles').onchange = async e => {
       await api('POST', `/signs/${s.id}/samples`, { frames, source: 'video' });
       out.push(`${f.name}: готово (${frames.length} кадр.)`);
     } catch (er) { out.push(`${f.name}: ${er.message}`); }
-  }
+  } } finally { gate(); }
   say(out.join('; '), out.some(o => !o.includes('готово'))); await refresh();
 };
 
@@ -158,6 +159,9 @@ $('impFile').onchange = e => run(async () => {
   say('Импортировано: ' + JSON.stringify(r)); await refresh();
 });
 try { $('team').checked = localStorage.sb_team === '1'; } catch {}
-$('team').onchange = () => { try { localStorage.sb_team = $('team').checked ? '1' : '0'; } catch {} };
+$('team').onchange = () => {
+  try { localStorage.sb_team = $('team').checked ? '1' : '0'; } catch {}
+  if ($('team').checked) logEvent('session_start', { team: true }); // stats drop any session with a team start
+};
 
 refresh();

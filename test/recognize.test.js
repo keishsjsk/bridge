@@ -101,3 +101,17 @@ test('Segmenter: state resets after emit', () => {
   assert.ok(first && second);
   assert.ok(second.every((fr) => fr[0] >= 200));
 });
+
+test('same physical hand at 9:16 and 4:3 gives the same features when aspect is passed', () => {
+  const view = (aspect) => {
+    const mk = (X, Y, Z = 0) => ({ x: 0.5 + X / aspect, y: 0.5 + Y, z: Z });
+    const h = { side: 'Right', lm: Array.from({ length: 21 }, (_, i) => mk(0.1 + i * 0.01, 0.2 + i * 0.02)) };
+    const f = Array.from({ length: 478 }, () => mk(0, 0));
+    f[FACE.left] = mk(-0.1, 0); f[FACE.right] = mk(0.1, 0);
+    return frameFeatures([h], f, aspect);
+  };
+  const a = view(9 / 16), b = view(4 / 3);
+  a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-9, `feature ${i}`));
+  assert.deepEqual(frameFeatures([hand()], face(), NaN), frameFeatures([hand()], face(), 1));
+  assert.deepEqual(frameFeatures([hand()], face(), 0), frameFeatures([hand()], face(), 1));
+});

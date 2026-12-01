@@ -93,7 +93,7 @@ export function openDb(path) {
       const days = new Map();
       const empty = () => ({ sessions: new Set(), active: new Set(), signs: 0, sentences: 0, captions: 0 });
       const totals = empty();
-      for (const e of q('SELECT session_id, type, date(created_at) AS day FROM events ORDER BY id').all()) {
+      for (const e of q("SELECT session_id, type, date(created_at,'localtime') AS day FROM events ORDER BY id").all()) {
         if (team.has(e.session_id)) continue;
         if (!days.has(e.day)) days.set(e.day, empty());
         for (const b of [days.get(e.day), totals]) {

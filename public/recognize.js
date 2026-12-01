@@ -3,18 +3,20 @@ export const FACE = { nose: 1, chin: 152, forehead: 10, left: 234, right: 454 };
 const SHAPE = 63, SLOT = SHAPE + 6;
 export const FRAME_LEN = 2 * SLOT + 1;
 
-export function frameFeatures(hands, face) {
+// x/y are fractions of width/height, so every x difference is scaled by aspect (width/height) to make both axes equal.
+export function frameFeatures(hands, face, aspect = 1) {
+  const a = Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
   const sorted = [...hands].sort((a, b) => (a.side < b.side ? -1 : 1));
-  const fw = face ? Math.hypot(face[FACE.right].x - face[FACE.left].x, face[FACE.right].y - face[FACE.left].y) || 1 : 1;
+  const fw = face ? Math.hypot((face[FACE.right].x - face[FACE.left].x) * a, face[FACE.right].y - face[FACE.left].y) || 1 : 1;
   const out = [];
   for (let h = 0; h < 2; h++) {
     const lm = sorted[h]?.lm;
     if (!lm) { for (let i = 0; i < SLOT; i++) out.push(0); continue; }
-    const w = lm[0], s = Math.hypot(lm[9].x - w.x, lm[9].y - w.y) || 1;
-    for (const p of lm) out.push((p.x - w.x) / s, (p.y - w.y) / s, (p.z - w.z) / s * 0.5);
+    const w = lm[0], s = Math.hypot((lm[9].x - w.x) * a, lm[9].y - w.y) || 1;
+    for (const p of lm) out.push((p.x - w.x) * a / s, (p.y - w.y) / s, (p.z - w.z) / s * 0.5);
     if (!face) { for (let i = 0; i < 6; i++) out.push(0); continue; }
     const n = face[FACE.nose];
-    for (const p of [lm[0], lm[8]]) out.push((p.x - n.x) / fw, (p.y - n.y) / fw, (p.z - n.z) / fw * 0.5);
+    for (const p of [lm[0], lm[8]]) out.push((p.x - n.x) * a / fw, (p.y - n.y) / fw, (p.z - n.z) / fw * 0.5);
   }
   out.push(face ? 1 : 0);
   return out;

@@ -115,3 +115,12 @@ test('null or omitted meta does not break stats', () => {
   db.addEvent({ sessionId: 'O', type: 'session_start' });
   assert.deepEqual(db.stats().totals, { sessions: 2, active: 1, signs: 1, sentences: 0, captions: 0 });
 });
+
+test('a session that later ticks the team box is excluded entirely', () => {
+  const db = openDb(':memory:');
+  db.addEvent({ sessionId: 'S', type: 'session_start' });
+  db.addEvent({ sessionId: 'S', type: 'sign_recognized' });
+  db.addEvent({ sessionId: 'S', type: 'session_start', meta: { team: true } });
+  db.addEvent({ sessionId: 'P', type: 'session_start' });
+  assert.deepEqual(db.stats().totals, { sessions: 1, active: 0, signs: 0, sentences: 0, captions: 0 });
+});

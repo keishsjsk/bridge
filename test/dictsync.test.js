@@ -58,3 +58,31 @@ test('corrupt file throws Russian error, db untouched', () => {
   fs.writeFileSync(f, 'not json');
   assert.throws(() => loadDictionary(db, f), /Словарь/);
 });
+
+test('save is skipped with a warning when the file changed on disk after load', () => {
+  const f = tmp();
+  const a = openDb(':memory:');
+  a.createSign({ gloss: 'one', kk: 'k', ru: 'r' });
+  saveDictionary(a, f);
+  const db = openDb(':memory:');
+  loadDictionary(db, f);
+  const pulled = serializeDictionary({ signs: [{ gloss: 'other', kk: 'k', ru: 'r', samples: [] }] });
+  fs.writeFileSync(f, pulled);
+  db.createSign({ gloss: 'mine', kk: 'k', ru: 'r' });
+  const logged = [], orig = console.error;
+  console.error = (m) => logged.push(m);
+  try { saveDictionary(db, f); } finally { console.error = orig; }
+  assert.equal(fs.readFileSync(f, 'utf8'), pulled);
+  assert.match(logged.join(), /Словарь изменился на диске/);
+});
+
+test('consecutive saves after load keep working', () => {
+  const f = tmp();
+  const db = openDb(':memory:');
+  assert.equal(loadDictionary(db, f), null); // missing file is remembered as null
+  db.createSign({ gloss: 'a', kk: 'k', ru: 'r' });
+  saveDictionary(db, f);
+  db.createSign({ gloss: 'b', kk: 'k', ru: 'r' });
+  saveDictionary(db, f);
+  assert.deepEqual(JSON.parse(fs.readFileSync(f, 'utf8')).signs.map((s) => s.gloss), ['a', 'b']);
+});

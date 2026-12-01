@@ -152,7 +152,7 @@ function loop() {
 // ---------- recognition ----------
 let seg = new Segmenter();
 function onSigns(hands, faceLm) {
-  const segment = seg.push(hands.length ? frameFeatures(hands, faceLm) : null);
+  const segment = seg.push(hands.length ? frameFeatures(hands, faceLm, video.videoWidth / video.videoHeight) : null);
   if (segment) {
     const r = classify(segment, signs);
     if (!r) $('dist').textContent = 'Сначала запишите жесты во вкладке «Словарь»';
