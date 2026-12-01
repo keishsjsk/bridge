@@ -1,5 +1,30 @@
 # SignBridge
 
+## Подключение — коротко
+
+1. Поставьте **Node.js** (версия 22.13 или новее, кнопка LTS на https://nodejs.org) и **Git** (https://git-scm.com) или **GitHub Desktop** (https://desktop.github.com).
+2. Попросите владельца репозитория добавить вас в доступ (GitHub → Settings → Collaborators) и примите приглашение на почте.
+3. Скачайте проект, в PowerShell:
+
+   ```
+   cd C:\
+   git clone https://github.com/keishsjsk/bridge.git
+   cd bridge
+   ```
+
+   Или в GitHub Desktop: File → Clone repository → `keishsjsk/bridge`. Не кладите проект в папку OneDrive.
+4. Запустите:
+
+   ```
+   npm start
+   ```
+
+   (если PowerShell не даёт запустить — `node start.js`).
+5. Откройте в **Chrome** http://localhost:5173. При первом запуске нужен интернет: скачаются модели распознавания.
+6. Перед каждой работой: остановите сервер (Ctrl+C) → `git pull` → `npm start`.
+
+Подробности для тренера и демо-ноутбука — ниже.
+
 ## Что это
 
 SignBridge переводит жесты казахского жестового языка в текст на казахском и русском, а речь — в субтитры. Всё работает на ноутбуке: сервер на Node.js, база SQLite и страница в браузере. Видео не сохраняется — только точки рук и лица.
