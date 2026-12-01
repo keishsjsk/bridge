@@ -1,13 +1,17 @@
 import test from 'node:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
 import assert from 'node:assert/strict';
 import { openDb } from '../db.js';
 import { createServer } from '../server.js';
 
 const frames = Array.from({ length: 5 }, () => [0.1, 0.2, 0.3]);
 
-async function start(sentence = async () => ({ kk: 'a', ru: 'b' })) {
+async function start(sentence = async () => ({ kk: 'a', ru: 'b' }), dictFile) {
   const db = openDb(':memory:');
-  const server = createServer({ db, sentence });
+  const server = createServer({ db, sentence, dictFile });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = (method, path, body) => fetch(base + path, {
@@ -88,4 +92,28 @@ test('sentence, export, import', async () => {
   assert.deepEqual(await r.json(), { signs: 1, samples: 0 });
   assert.equal((await t.call('POST', '/api/import', { nope: 1 })).status, 400);
   await s.close(); await t.close();
+});
+
+test('dictionary file follows mutations over HTTP', async () => {
+  const dictFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sbsrv-')), 'd', 'dict.json');
+  const s = await start(undefined, dictFile);
+  const { id } = await (await s.call('POST', '/api/signs', { gloss: 'hi', kk: 'k', ru: 'r' })).json();
+  assert.deepEqual(JSON.parse(fs.readFileSync(dictFile, 'utf8')).signs.map((x) => x.gloss), ['hi']);
+  await s.call('DELETE', `/api/signs/${id}`);
+  assert.deepEqual(JSON.parse(fs.readFileSync(dictFile, 'utf8')).signs, []);
+  await s.close();
+});
+
+test('API rejects non-JSON writes (415) and foreign Host (403)', async () => {
+  const s = await start();
+  const r = await fetch(s.base + '/api/signs', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ gloss: 'x', kk: 'k', ru: 'r' }) });
+  assert.equal(r.status, 415);
+  assert.deepEqual(s.db.listSigns(), []);
+  const { port } = new URL(s.base);
+  const bad = await new Promise((resolve) => {
+    http.get({ host: '127.0.0.1', port, path: '/api/signs', headers: { host: 'evil.example' } }, (res) => { res.resume(); resolve(res.statusCode); });
+  });
+  assert.equal(bad, 403);
+  assert.equal((await fetch(s.base + '/api/signs', { headers: { host: `localhost:${port}` } })).status, 200);
+  await s.close();
 });

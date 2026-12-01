@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, isValidFrames } from './db.js';
+import { loadDictionary, saveDictionary } from './dictsync.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -36,7 +37,8 @@ function signBody(b) {
   return { gloss: b.gloss.trim(), kk: b.kk.trim(), ru: b.ru.trim() };
 }
 
-export function createServer({ db, sentence }) {
+export function createServer({ db, sentence, dictFile }) {
+  const sync = () => { if (dictFile) saveDictionary(db, dictFile); };
   const hits = new Map(); // sessionId -> timestamps within the last minute
   const limited = (id) => {
     const now = Date.now();
@@ -53,7 +55,12 @@ export function createServer({ db, sentence }) {
     const file = path.resolve(PUBLIC, '.' + (rel === '/' ? '/index.html' : rel));
     if (!file.startsWith(PUBLIC + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) throw new HttpError(404, 'not found');
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] ?? 'application/octet-stream' });
-    fs.createReadStream(file).pipe(res);
+    fs.createReadStream(file).on('error', (e) => {
+      console.error(e);
+      if (res.headersSent) return res.destroy();
+      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: 'internal error' }));
+    }).pipe(res);
   };
 
   const api = async (req, res, pathname) => {
@@ -68,29 +75,38 @@ export function createServer({ db, sentence }) {
 
     if (is('GET', /^\/api\/signs$/)) return send(200, db.listSigns());
     if (is('POST', /^\/api\/signs$/)) {
-      try { return send(201, db.createSign(signBody(await readJson(req)))); } catch (e) { throw dup(e); }
+      let out;
+      try { out = db.createSign(signBody(await readJson(req))); } catch (e) { throw dup(e); }
+      sync();
+      return send(201, out);
     }
     if (is('PUT', /^\/api\/signs\/(\d+)$/)) {
       const body = signBody(await readJson(req));
       let ok;
       try { ok = db.updateSign(Number(p[1]), body); } catch (e) { throw dup(e); }
       if (!ok) throw new HttpError(404, 'sign not found');
+      sync();
       return send(200, { ok: true });
     }
     if (is('DELETE', /^\/api\/signs\/(\d+)$/)) {
       if (!db.deleteSign(Number(p[1]))) throw new HttpError(404, 'sign not found');
+      sync();
       return send(200, { ok: true });
     }
     if (is('POST', /^\/api\/signs\/(\d+)\/samples$/)) {
       const b = await readJson(req);
       if (!b || !isValidFrames(b.frames) || !['camera', 'video'].includes(b.source)) throw new HttpError(400, 'invalid frames or source');
-      try { return send(201, db.addSample(Number(p[1]), b)); } catch (e) {
+      let out;
+      try { out = db.addSample(Number(p[1]), b); } catch (e) {
         if (/FOREIGN KEY/.test(e.message)) throw new HttpError(404, 'sign not found');
         throw e;
       }
+      sync();
+      return send(201, out);
     }
     if (is('DELETE', /^\/api\/samples\/(\d+)$/)) {
       if (!db.deleteSample(Number(p[1]))) throw new HttpError(404, 'sample not found');
+      sync();
       return send(200, { ok: true });
     }
     if (is('POST', /^\/api\/event$/)) {
@@ -103,10 +119,13 @@ export function createServer({ db, sentence }) {
     if (is('GET', /^\/api\/stats$/)) return send(200, db.stats());
     if (is('GET', /^\/api\/export$/)) return send(200, db.exportAll(), { 'Content-Disposition': 'attachment; filename=signbridge-dictionary.json' });
     if (is('POST', /^\/api\/import$/)) {
-      try { return send(200, db.importAll(await readJson(req))); } catch (e) {
+      let out;
+      try { out = db.importAll(await readJson(req)); } catch (e) {
         if (e instanceof HttpError) throw e;
         throw new HttpError(400, e.message);
       }
+      sync();
+      return send(200, out);
     }
     if (is('POST', /^\/api\/sentence$/)) {
       const g = (await readJson(req))?.glosses;
@@ -121,7 +140,12 @@ export function createServer({ db, sentence }) {
   return http.createServer(async (req, res) => {
     try {
       const { pathname } = new URL(req.url, 'http://x');
-      if (pathname.startsWith('/api/')) return await api(req, res, pathname);
+      if (pathname.startsWith('/api/')) {
+        const port = req.socket.localPort;
+        if (req.headers.host !== `127.0.0.1:${port}` && req.headers.host !== `localhost:${port}`) throw new HttpError(403, 'forbidden host');
+        if (['POST', 'PUT', 'DELETE'].includes(req.method) && !(req.headers['content-type'] ?? '').startsWith('application/json')) throw new HttpError(415, 'content-type must be application/json');
+        return await api(req, res, pathname);
+      }
       if (req.method !== 'GET') throw new HttpError(404, 'not found');
       staticFile(req, res, pathname);
     } catch (e) {
@@ -137,6 +161,14 @@ export function createServer({ db, sentence }) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   fs.mkdirSync(path.join(ROOT, 'data'), { recursive: true });
   const db = openDb(path.join(ROOT, 'data', 'signbridge.db'));
+  const dictFile = path.join(ROOT, 'dictionary', 'signbridge-dictionary.json');
+  try {
+    const n = loadDictionary(db, dictFile);
+    if (n) console.log(`Словарь загружен: ${n.signs} жестов, ${n.samples} записей`);
+  } catch (e) {
+    console.error(e.message);
+    process.exit(1);
+  }
   const sentence = async () => { throw new Error('sentence not configured'); }; // replaced in Task 3
-  createServer({ db, sentence }).listen(5173, '127.0.0.1', () => console.log('SignBridge: http://localhost:5173'));
+  createServer({ db, sentence, dictFile }).listen(5173, '127.0.0.1', () => console.log('SignBridge: http://localhost:5173'));
 }
