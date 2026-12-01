@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb, isValidFrames } from './db.js';
 import { FRAME_LEN } from './public/recognize.js';
 import { makeSentence } from './sentence.js';
+import { makeGlossMapper } from './glosses.js';
 import { loadDictionary, saveDictionary } from './dictsync.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -55,7 +56,7 @@ function signBody(b) {
   return { gloss: b.gloss.trim(), kk: b.kk.trim(), ru: (b.ru ?? '').trim() };
 }
 
-export function createServer({ db, sentence, cacheDir, dictFile, fetchImpl = fetch }) {
+export function createServer({ db, sentence, glosses, cacheDir, dictFile, fetchImpl = fetch }) {
   // The mutation is already in the DB; a failed file write must not turn it into a 500.
   const sync = () => {
     if (!dictFile) return;
@@ -181,6 +182,12 @@ export function createServer({ db, sentence, cacheDir, dictFile, fetchImpl = fet
       if (!Array.isArray(g) || g.length < 1 || g.length > 30 || !g.every((x) => typeof x === 'string' && x.length <= 100)) throw new HttpError(400, 'glosses: 1-30 strings up to 100 chars');
       try { return send(200, await sentence(g)); } catch (e) { throw new HttpError(502, e.message); }
     }
+    if (is('POST', /^\/api\/glosses$/)) {
+      const text = (await readJson(req))?.text;
+      if (typeof text !== 'string' || !text.trim() || text.trim().length > 500) throw new HttpError(400, 'text: 1-500 chars');
+      const signs = db.listSigns().map(({ gloss, kk, ru }) => ({ gloss, kk, ru }));
+      try { return send(200, { items: await glosses(text.trim(), signs) }); } catch (e) { throw new HttpError(502, e.message); }
+    }
     throw new HttpError(404, 'not found');
   };
 
@@ -217,7 +224,7 @@ export function main() {
   fs.mkdirSync(path.join(ROOT, 'data'), { recursive: true });
   const db = openDb(path.join(ROOT, 'data', 'signbridge.db'));
   const dictFile = path.join(ROOT, 'dictionary', 'signbridge-dictionary.json');
-  const server = createServer({ db, sentence: makeSentence({}), dictFile, cacheDir: path.join(ROOT, 'data', 'mediapipe') });
+  const server = createServer({ db, sentence: makeSentence({}), glosses: makeGlossMapper({}), dictFile, cacheDir: path.join(ROOT, 'data', 'mediapipe') });
   server.on('error', (e) => {
     console.error(e.code === 'EADDRINUSE' ? 'Порт 5173 занят — возможно, SignBridge уже запущен' : e.message);
     process.exit(1);

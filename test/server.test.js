@@ -9,9 +9,9 @@ import { createServer } from '../server.js';
 
 const frames = Array.from({ length: 5 }, () => Array(139).fill(0.1));
 
-async function start(sentence = async () => ({ kk: 'a', ru: 'b' }), dictFile) {
+async function start(sentence = async () => ({ kk: 'a', ru: 'b' }), dictFile, glosses = async () => [{ word: 'x' }]) {
   const db = openDb(':memory:');
-  const server = createServer({ db, sentence, dictFile });
+  const server = createServer({ db, sentence, dictFile, glosses });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = (method, path, body) => fetch(base + path, {
@@ -214,4 +214,15 @@ test('three.js cache: seeded file served, allowlist only, download URL pinned', 
     assert.equal((await fetch(base + '/mp/three/examples/jsm/utils/SkeletonUtils.js')).status, 200);
     assert.deepEqual(urls, ['https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/utils/SkeletonUtils.js']);
   });
+});
+
+test('phrase to glosses', async () => {
+  const s = await start();
+  try {
+    assert.equal((await s.call('POST', '/api/glosses', { text: '  ' })).status, 400);
+    assert.equal((await s.call('POST', '/api/glosses', { text: 'a'.repeat(501) })).status, 400);
+    const r = await s.call('POST', '/api/glosses', { text: 'привет' });
+    assert.equal(r.status, 200);
+    assert.deepEqual(await r.json(), { items: [{ word: 'x' }] });
+  } finally { await s.close(); }
 });
