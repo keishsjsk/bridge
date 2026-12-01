@@ -53,44 +53,60 @@ const gate = () => { const on = $('consent').checked; $('recBtn').disabled = !on
 $('consent').onchange = gate; gate();
 
 // ---- camera recording ----
-let recording = null;
+// Frames without a face get zero position features, which would erase chin/forehead, so they are skipped.
+const NOFACE = 'Лицо не видно в кадре — запишите ещё раз';
+const faceCheck = (kept, noFace) => (kept + noFace >= MIN && noFace * 2 > kept + noFace ? NOFACE : kept < MIN ? 'Рука не попала в кадр' : null);
+let recording = null, noFace = 0;
+$('dCam').onclick = () => $('camBtn').click();
 onFrame((hands, face) => {
   const main = $('video'), pv = $('dPreview');
   if (pv.srcObject !== main.srcObject) { pv.srcObject = main.srcObject; pv.play().catch(() => {}); pv.className = main.className; }
-  if (recording && hands.length && recording.length < MAX) recording.push(frameFeatures(hands, face));
+  $('dHint').classList.toggle('hidden', !!main.srcObject);
+  if (recording && hands.length && recording.length < MAX) { if (face) recording.push(frameFeatures(hands, face)); else noFace++; }
   if (recording && recording.length >= MAX) stopRec();
 });
 const startRec = e => {
   if (!$('recSign').value) return say('Сначала создайте жест', true);
   if (!$('video').srcObject) return say('Включите камеру на вкладке «Жесты → текст»', true);
   e.target.setPointerCapture?.(e.pointerId);
-  recording = []; $('recBtn').classList.add('on'); say('Запись… держите кнопку');
+  recording = []; noFace = 0; $('recBtn').classList.add('on'); say('Запись… держите кнопку');
 };
 function stopRec() {
   if (!recording) return;
   const frames = recording, id = $('recSign').value; recording = null; $('recBtn').classList.remove('on');
-  if (frames.length < MIN) return say('Рука не попала в кадр', true);
+  const bad = faceCheck(frames.length, noFace);
+  if (bad) return say(bad, true);
   run(async () => { await api('POST', `/signs/${id}/samples`, { frames, source: 'camera' }); say(`Записано кадров: ${frames.length}`); await refresh(); });
 }
+$('recBtn').oncontextmenu = e => e.preventDefault();
 $('recBtn').onpointerdown = startRec;
 $('recBtn').onpointerup = $('recBtn').onpointercancel = stopRec;
 
 // ---- video import ----
-const seekTo = (v, t) => new Promise(r => { v.onseeked = r; v.currentTime = t; });
+const seekTo = (v, t) => new Promise((ok, no) => {
+  const timer = setTimeout(() => no(new Error('видео не читается (таймаут)')), 3000);
+  v.onseeked = () => { clearTimeout(timer); ok(); };
+  v.onerror = () => { clearTimeout(timer); no(new Error('ошибка декодирования видео')); };
+  v.currentTime = t;
+});
 async function framesFromVideo(file) {
   const lm = getLandmarkers(); if (!lm) throw new Error('модель ещё загружается');
   const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.src = URL.createObjectURL(file);
   setBusy(true);
   try {
     await new Promise((ok, no) => { v.onloadeddata = ok; v.onerror = () => no(new Error('не удалось открыть видео')); });
-    const all = [], step = 1 / 15;
+    if (!Number.isFinite(v.duration) || v.duration <= 0) throw new Error('не удалось определить длительность видео');
+    const all = [], step = 1 / 15; let skipped = 0;
     for (let t = 0; t < v.duration; t += step) {
       await seekTo(v, t);
       const ts = performance.now(); // monotonic per landmarker; never the video's currentTime
       const hands = toHands(lm.hand.detectForVideo(v, ts));
       if (!hands.length) continue;
-      all.push(frameFeatures(hands, lm.face.detectForVideo(v, ts).faceLandmarks[0] || null));
+      const fl = lm.face.detectForVideo(v, ts).faceLandmarks[0];
+      if (fl) all.push(frameFeatures(hands, fl)); else skipped++;
     }
+    const bad = faceCheck(all.length, skipped);
+    if (bad) throw new Error(bad);
     const cut = Math.floor(all.length * 0.15), mid = all.slice(cut, all.length - cut);
     if (mid.length < MIN) throw new Error('рука не попала в кадр');
     return mid.length <= MAX ? mid : Array.from({ length: MAX }, (_, i) => mid[Math.round(i * (mid.length - 1) / (MAX - 1))]);
@@ -100,7 +116,7 @@ $('vidFiles').onchange = async e => {
   const files = [...e.target.files]; e.target.value = '';
   const out = [];
   for (const f of files) {
-    const gloss = f.name.replace(/\.[^.]+$/, '').trim(), s = signs.find(x => x.gloss === gloss);
+    const gloss = f.name.replace(/\.[^.]+$/, '').trim(), s = signs.find(x => x.gloss.trim().toLowerCase() === gloss.toLowerCase());
     say(`Обрабатываю ${f.name}…`);
     try {
       if (!s) throw new Error(`нет жеста «${gloss}»`);
