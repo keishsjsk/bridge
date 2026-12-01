@@ -33,21 +33,31 @@ const label = g => { const s = signs.find(x => x.gloss === g); return s ? `${s.k
 // Default 0.35: DTW cost is RMS per feature in palm-length units; repeats of one sign land near 0.1-0.3, different signs above ~0.5. Task 9 tunes it.
 const thr = () => +$('thr').value;
 $('thr').oninput = () => $('thrVal').textContent = $('thr').value;
-let glosses = [], built = false;
+let glosses = [], built = false, pending = false, done = false, seq = 0;
 const renderGlosses = () => $('glosses').textContent = glosses.map(label).join(' · ');
-const clearSentence = () => { $('sentKk').textContent = ''; $('sentRu').textContent = ''; built = false; };
-async function buildSentence() {
-  if (!glosses.length || built) return;
-  built = true;
+const setSpeakable = on => { $('speakRu').disabled = !on; $('speakKk').disabled = !on; };
+setSpeakable(false);
+function clearSentence() {
+  seq++; built = false; done = false;
+  $('sentKk').textContent = ''; $('sentRu').textContent = ''; $('sentStatus').textContent = ''; setSpeakable(false);
+}
+// force: the "Готово" button retries after a failure; the idle path stays guarded by `built`.
+async function buildSentence(force) {
+  if (!glosses.length || pending || (built && !force)) return;
+  built = pending = true;
+  const my = seq, gl = [...glosses];
+  $('sentStatus').textContent = 'Собираю предложение…';
   try {
-    const { kk, ru } = await api('POST', '/sentence', { glosses });
-    $('sentKk').textContent = kk; $('sentRu').textContent = ru;
+    const { kk, ru } = await api('POST', '/sentence', { glosses: gl });
+    if (my !== seq) return;
+    $('sentKk').textContent = kk; $('sentRu').textContent = ru; $('sentStatus').textContent = '';
+    done = true; setSpeakable(true);
     logEvent('sentence_built');
   } catch {
-    $('sentKk').textContent = 'Не удалось собрать предложение — показаны жесты'; $('sentRu').textContent = '';
-  }
+    if (my === seq) $('sentStatus').textContent = 'Не удалось собрать предложение — показаны жесты';
+  } finally { pending = false; }
 }
-$('doneBtn').onclick = buildSentence;
+$('doneBtn').onclick = () => buildSentence(true);
 $('backBtn').onclick = () => { glosses.pop(); renderGlosses(); clearSentence(); };
 $('clearBtn').onclick = () => { glosses = []; renderGlosses(); clearSentence(); };
 const speak = (text, lang) => {
@@ -104,7 +114,7 @@ const listeners = [];
 export const onFrame = fn => { listeners.push(fn); };
 let paused = false; // Task 7 sets this while it feeds a video file through the same landmarkers
 export const setBusy = b => { paused = b; };
-let stream = null, lastTime = -1;
+let stream = null, lastTime = -1, looping = false;
 async function startCam() {
   stream?.getTracks().forEach(t => t.stop());
   try {
@@ -113,7 +123,8 @@ async function startCam() {
     const mirror = $('facing').value === 'user';
     video.classList.toggle('mirror', mirror); overlay.classList.toggle('mirror', mirror);
     $('camBtn').textContent = 'Перезапустить камеру';
-    requestAnimationFrame(loop);
+    lastTime = -1; seg = new Segmenter();
+    if (!looping) { looping = true; requestAnimationFrame(loop); }
   } catch (e) {
     $('camStatus').textContent = 'Нет доступа к камере: ' + e.message;
   }
@@ -122,23 +133,25 @@ $('camBtn').onclick = startCam;
 $('facing').onchange = () => stream && startCam();
 
 function loop() {
-  if (!stream?.active) return;
-  if (hand && face && !paused && video.readyState >= 2 && video.currentTime !== lastTime) {
-    lastTime = video.currentTime;
-    const t = performance.now();
-    const hands = toHands(hand.detectForVideo(video, t));
-    const faceLm = face.detectForVideo(video, t).faceLandmarks[0] || null;
-    if (overlay.width !== video.videoWidth) { overlay.width = video.videoWidth; overlay.height = video.videoHeight; }
-    ctx.clearRect(0, 0, overlay.width, overlay.height);
-    drawSkeleton(ctx, hands, faceLm);
-    onSigns(hands, faceLm);
-    for (const fn of listeners) fn(hands, faceLm);
-  }
+  if (!stream?.active) { looping = false; return; }
+  try {
+    if (hand && face && !paused && video.readyState >= 2 && video.currentTime !== lastTime) {
+      lastTime = video.currentTime;
+      const t = performance.now();
+      const hands = toHands(hand.detectForVideo(video, t));
+      const faceLm = face.detectForVideo(video, t).faceLandmarks[0] || null;
+      if (overlay.width !== video.videoWidth) { overlay.width = video.videoWidth; overlay.height = video.videoHeight; }
+      ctx.clearRect(0, 0, overlay.width, overlay.height);
+      drawSkeleton(ctx, hands, faceLm);
+      onSigns(hands, faceLm);
+      for (const fn of listeners) fn(hands, faceLm);
+    }
+  } catch (e) { console.error(e); }
   requestAnimationFrame(loop);
 }
 
 // ---------- recognition ----------
-const seg = new Segmenter();
+let seg = new Segmenter();
 function onSigns(hands, faceLm) {
   const segment = seg.push(hands.length ? frameFeatures(hands, faceLm) : null);
   if (segment) {
@@ -148,7 +161,7 @@ function onSigns(hands, faceLm) {
       const ok = r.d <= thr();
       $('current').textContent = ok ? label(r.gloss) : '?';
       $('dist').textContent = `ближе всего: «${r.gloss}», расстояние ${r.d.toFixed(2)} (порог ${thr()})`;
-      if (ok) { glosses.push(r.gloss); renderGlosses(); clearSentence(); logEvent('sign_recognized', { gloss: r.gloss }); }
+      if (ok) { if (done) glosses = []; glosses.push(r.gloss); renderGlosses(); clearSentence(); logEvent('sign_recognized', { gloss: r.gloss }); }
     }
   }
   if (seg.idleFrames >= 30 && glosses.length) buildSentence(); // `built` stops repeats until the phrase changes
