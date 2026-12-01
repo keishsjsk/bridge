@@ -25,7 +25,7 @@ video,canvas{width:100%;border-radius:8px;display:block}
 .mirror{transform:scaleX(-1)}
 canvas{position:absolute;inset:0;height:100%}
 .big{font-size:clamp(28px,6vw,56px);font-weight:700;min-height:1.3em}
-.phrase{font-size:clamp(20px,3.5vw,32px);min-height:3em;line-height:1.35}
+.phrase{font-size:clamp(20px,3.5vw,32px);min-height:1.5em;line-height:1.35}
 .mut{color:var(--mut);font-size:14px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
 ul{list-style:none;padding:0;margin:0}
@@ -59,34 +59,23 @@ li{display:flex;justify-content:space-between;align-items:center;padding:6px 0;b
       <div class="mut">Сейчас вижу</div>
       <div id="current" class="big" aria-live="polite">—</div>
       <div id="dist" class="mut"></div>
-      <div class="mut" style="margin-top:12px">Фраза</div>
-      <div id="phrase" class="phrase" aria-live="polite"></div>
+      <div class="mut" style="margin-top:12px">Жесты</div>
+      <div id="glosses" class="phrase" aria-live="polite"></div>
+      <div class="mut">Қазақша</div>
+      <div id="sentKk" class="phrase" aria-live="polite"></div>
+      <div class="mut">Русский</div>
+      <div id="sentRu" class="phrase" aria-live="polite"></div>
       <div class="row">
-        <button id="speakBtn">🔊 Озвучить</button>
-        <button id="backBtn">⌫ Слово</button>
+        <button id="doneBtn">Готово</button>
+        <button id="backBtn">⌫</button>
         <button id="clearBtn">Очистить</button>
+        <button id="speakRu">🔊 RU</button>
+        <button id="speakKk" class="hidden">🔊 KZ</button>
+      </div>
+      <div class="row">
+        <label class="mut">Строгость <input id="thr" type="range" min="0.1" max="1" step="0.05" value="0.35"> <span id="thrVal">0.35</span></label>
       </div>
     </div>
-  </div>
-  <div class="card" style="margin-top:12px">
-    <b>Обучение</b>
-    <span class="mut">— впишите слово, покажите жест в камеру и удерживайте кнопку ~2 секунды. Сделайте 2–3 записи на слово с разных углов.</span>
-    <div class="row">
-      <input id="label" placeholder="Слово, напр. «привет»" aria-label="Слово для жеста">
-      <button id="recBtn">Удерживайте для записи</button>
-      <button id="vidBtn">🎞 Обучить из видео</button>
-      <input id="vidFile" type="file" accept="video/*" multiple hidden>
-      <span id="recStatus" class="mut" role="status"></span>
-    </div>
-    <div class="mut">Из видео: можно выбрать сразу несколько файлов. Если поле «Слово» пустое, слово берётся из названия файла (привет.mp4 → «привет»). Само видео не сохраняется, только положение рук.</div>
-    <ul id="labels"></ul>
-    <div class="row">
-      <label class="mut">Строгость <input id="thr" type="range" min="0.1" max="1.5" step="0.05" value="0.5"> <span id="thrVal">0.5</span></label>
-      <button id="exportBtn">Экспорт жестов</button>
-      <button id="importBtn">Импорт</button>
-      <input id="importFile" type="file" accept=".json,application/json" hidden>
-    </div>
-    <div class="mut">Распознаёт только статичные жесты, которым вы его научили. Жесты хранятся в этом браузере; «Экспорт» сохраняет их в файл для другого устройства.</div>
   </div>
 </section>
 
@@ -104,287 +93,6 @@ li{display:flex;justify-content:space-between;align-items:center;padding:6px 0;b
 </section>
 </main>
 
-<script type="module">
-const $ = id => document.getElementById(id);
-
-// ---------- tabs ----------
-document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
-  document.querySelectorAll('.tab').forEach(x => x.setAttribute('aria-selected', x === t));
-  $('signs').classList.toggle('hidden', t.dataset.tab !== 'signs');
-  $('speech').classList.toggle('hidden', t.dataset.tab !== 'speech');
-});
-
-// ---------- gesture math (pure) ----------
-// Hand landmarks relative to the wrist, scaled by palm length: position and distance to camera stop mattering.
-function features(hands) {
-  const sorted = [...hands].sort((a, b) => a.side < b.side ? -1 : 1);
-  const out = [];
-  for (let h = 0; h < 2; h++) {
-    const lm = sorted[h]?.lm;
-    if (!lm) { for (let i = 0; i < 63; i++) out.push(0); continue; }
-    const w = lm[0], s = Math.hypot(lm[9].x - w.x, lm[9].y - w.y) || 1;
-    for (const p of lm) out.push((p.x - w.x) / s, (p.y - w.y) / s, (p.z - w.z) / s * 0.5);
-  }
-  return out;
-}
-// RMS distance per landmark, in palm lengths.
-function dist(a, b) { let s = 0; for (let i = 0; i < a.length; i++) s += (a[i] - b[i]) ** 2; return Math.sqrt(s / 21); }
-function classify(f, samples, k = 5) {
-  if (!samples.length) return null;
-  const near = samples.map(s => ({ label: s.label, d: dist(f, s.f) })).sort((a, b) => a.d - b.d).slice(0, k);
-  const votes = {};
-  for (const x of near) votes[x.label] = (votes[x.label] || 0) + 1 / (x.d + 1e-6);
-  const label = Object.keys(votes).sort((a, b) => votes[b] - votes[a])[0];
-  return { label, d: Math.min(...near.filter(x => x.label === label).map(x => x.d)) };
-}
-// self-check
-{
-  const hand = (fn, dx = 0) => [{ side: 'Right', lm: Array.from({ length: 21 }, (_, i) => ({ x: fn(i).x + dx, y: fn(i).y, z: 0 })) }];
-  const a = features(hand(i => ({ x: i * .01, y: i * .02 }))), b = features(hand(i => ({ x: i * .01, y: i * .02 }), .3));
-  const c = features(hand(i => ({ x: -i * .02, y: i * .01 })));
-  console.assert(dist(a, b) < 1e-9, 'features must ignore hand position');
-  const r = classify(b, [{ label: 'A', f: a }, { label: 'C', f: c }]);
-  console.assert(r.label === 'A' && r.d < 1e-9, 'kNN must pick the matching sample');
-}
-
-// ---------- storage ----------
-let samples = [];
-try { samples = JSON.parse(localStorage.getItem('sb_samples') || '[]'); } catch { samples = []; }
-const save = () => localStorage.setItem('sb_samples', JSON.stringify(samples, (k, v) => typeof v === 'number' ? +v.toFixed(3) : v));
-const validSample = s => s && typeof s.label === 'string' && s.label.trim() && Array.isArray(s.f) && s.f.length === 126 && s.f.every(Number.isFinite);
-
-function renderLabels() {
-  const counts = {};
-  for (const s of samples) counts[s.label] = (counts[s.label] || 0) + 1;
-  const ul = $('labels'); ul.replaceChildren();
-  for (const [label, n] of Object.entries(counts)) {
-    const li = document.createElement('li');
-    const span = document.createElement('span'); span.textContent = `${label} · ${n} кадров`;
-    const del = document.createElement('button'); del.textContent = 'Удалить';
-    del.setAttribute('aria-label', `Удалить жест ${label}`);
-    del.onclick = () => { samples = samples.filter(s => s.label !== label); save(); renderLabels(); };
-    li.append(span, del); ul.append(li);
-  }
-  if (!samples.length) { const li = document.createElement('li'); li.className = 'mut'; li.textContent = 'Пока нет ни одного жеста.'; ul.append(li); }
-}
-renderLabels();
-
-const thr = () => +$('thr').value;
-$('thr').oninput = () => $('thrVal').textContent = $('thr').value;
-
-// ---------- phrase ----------
-let words = [];
-const renderPhrase = () => $('phrase').textContent = words.join(' ');
-$('backBtn').onclick = () => { words.pop(); renderPhrase(); };
-$('clearBtn').onclick = () => { words = []; renderPhrase(); };
-$('speakBtn').onclick = () => {
-  if (!words.length || !window.speechSynthesis) return;
-  const u = new SpeechSynthesisUtterance(words.join(' ')); u.lang = 'ru-RU'; speechSynthesis.speak(u);
-};
-
-// ---------- MediaPipe hand tracking ----------
-const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
-let HandLandmarker, DrawingUtils, landmarker, drawer;
-const video = $('video'), overlay = $('overlay'), ctx = overlay.getContext('2d');
-
-(async () => {
-  try {
-    const mp = await import(MP);
-    ({ HandLandmarker, DrawingUtils } = mp);
-    const files = await mp.FilesetResolver.forVisionTasks(MP + '/wasm');
-    const opts = d => ({ baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task', delegate: d }, runningMode: 'VIDEO', numHands: 2 });
-    try { landmarker = await HandLandmarker.createFromOptions(files, opts('GPU')); }
-    catch { landmarker = await HandLandmarker.createFromOptions(files, opts('CPU')); }    drawer = new DrawingUtils(ctx);
-    $('camStatus').textContent = 'Модель готова';
-  } catch (e) {
-    $('camStatus').textContent = 'Не удалось загрузить модель (нужен интернет): ' + e.message;
-  }
-})();
-
-const toHands = res => {
-  const hd = res.handedness ?? res.handednesses ?? [];
-  return res.landmarks.map((lm, i) => ({ lm, side: hd[i]?.[0]?.categoryName || 'Right' }));
-};let stream = null, lastTime = -1, busy = false; // busy: training from a video file, camera detection pauses
-async function startCam() {
-  stream?.getTracks().forEach(t => t.stop());
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: $('facing').value, width: 640, height: 480 }, audio: false });
-    video.srcObject = stream; await video.play();
-    const mirror = $('facing').value === 'user';
-    video.classList.toggle('mirror', mirror); overlay.classList.toggle('mirror', mirror);
-    $('camBtn').textContent = 'Перезапустить камеру';
-    requestAnimationFrame(loop);
-  } catch (e) {
-    $('camStatus').textContent = 'Нет доступа к камере: ' + e.message;
-  }
-}
-$('camBtn').onclick = startCam;
-$('facing').onchange = () => stream && startCam();
-
-function loop() {
-  if (!stream?.active) return;
-  if (landmarker && !busy && video.readyState >= 2 && video.currentTime !== lastTime) {
-    lastTime = video.currentTime;
-    const res = landmarker.detectForVideo(video, performance.now());
-    if (overlay.width !== video.videoWidth) { overlay.width = video.videoWidth; overlay.height = video.videoHeight; }
-    ctx.clearRect(0, 0, overlay.width, overlay.height);
-    for (const lm of res.landmarks) {
-      drawer.drawConnectors(lm, HandLandmarker.HAND_CONNECTIONS, { color: '#2f8fef', lineWidth: 4 });
-      drawer.drawLandmarks(lm, { color: '#ffffff', radius: 3 });
-    }
-    onHands(toHands(res));
-  }
-  requestAnimationFrame(loop);
-}
-
-// ---------- recognition + recording ----------
-const STABLE_FRAMES = 10; // ~1/3 s of the same sign before it joins the phrase
-let stableLabel = null, stableCount = 0, committed = null;
-let recording = false, recLabel = '', recCount = 0;
-
-function onHands(hands) {
-  if (!hands.length) {
-    $('current').textContent = '—'; $('dist').textContent = '';
-    stableLabel = null; stableCount = 0; committed = null;
-    return;
-  }
-  const f = features(hands);
-  if (recording) {
-    samples.push({ label: recLabel, f }); recCount++;
-    $('recStatus').textContent = `«${recLabel}»: записано кадров ${recCount}`;
-    return;
-  }
-  const r = classify(f, samples);
-  if (!r) { $('current').textContent = '?'; $('dist').textContent = 'Сначала обучите хотя бы одно слово ниже'; return; }
-  const ok = r.d <= thr();
-  $('current').textContent = ok ? r.label : '?';
-  $('dist').textContent = `ближе всего: «${r.label}», расстояние ${r.d.toFixed(2)} (порог ${thr()})`;
-  const lab = ok ? r.label : null;
-  if (lab === stableLabel) stableCount++; else { stableLabel = lab; stableCount = 1; }
-  if (lab && stableCount === STABLE_FRAMES && lab !== committed) { words.push(lab); committed = lab; renderPhrase(); }
-  if (!lab) committed = null;
-}
-
-const rec = $('recBtn');
-rec.addEventListener('pointerdown', e => {
-  const label = $('label').value.trim();
-  if (!label) { $('recStatus').textContent = 'Сначала впишите слово'; $('label').focus(); return; }
-  if (!stream?.active || !landmarker) { $('recStatus').textContent = 'Сначала включите камеру'; return; }
-  rec.setPointerCapture(e.pointerId);
-  recording = true; recLabel = label; recCount = 0; rec.classList.add('on');
-});
-const stopRec = () => {
-  if (!recording) return;
-  recording = false; rec.classList.remove('on');
-  if (!recCount) $('recStatus').textContent = 'Рука не попала в кадр — попробуйте ещё раз';
-  save(); renderLabels();
-};
-rec.addEventListener('pointerup', stopRec);
-rec.addEventListener('pointercancel', stopRec);
-
-// ---------- training from video files ----------
-// Plays the file muted off-screen and keeps hand features from the middle 70% of frames with hands
-// (the start and end of a dictionary clip are usually hands at rest).
-async function framesFromVideo(file, label) {
-  const v = document.createElement('video');
-  v.muted = true; v.playsInline = true; v.src = URL.createObjectURL(file);
-  const got = [];
-  try {
-    await v.play();
-    await new Promise((resolve, reject) => {
-      v.onended = resolve;
-      v.onerror = () => reject(new Error('не удалось прочитать видео'));
-      const step = () => {
-        if (v.ended) return;
-        const hands = toHands(landmarker.detectForVideo(v, performance.now()));
-        if (hands.length) got.push(features(hands));
-        $('recStatus').textContent = `«${label}»: ${Math.round(v.currentTime / v.duration * 100) || 0}%`;
-        v.requestVideoFrameCallback ? v.requestVideoFrameCallback(step) : requestAnimationFrame(step);
-      };
-      step();
-    });
-  } finally { v.pause(); URL.revokeObjectURL(v.src); }
-  return got.slice(Math.floor(got.length * .15), Math.ceil(got.length * .85));
-}
-$('vidBtn').onclick = () => {
-  if (!landmarker) { $('recStatus').textContent = 'Модель ещё загружается'; return; }
-  $('vidFile').click();
-};
-$('vidFile').onchange = async e => {
-  const files = [...e.target.files]; e.target.value = '';
-  if (!files.length) return;
-  busy = true; $('vidBtn').disabled = true;
-  const report = [];
-  for (const file of files) {
-    const label = $('label').value.trim() || file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
-    try {
-      const fs = await framesFromVideo(file, label);
-      samples.push(...fs.map(f => ({ label, f })));
-      report.push(fs.length ? `«${label}» +${fs.length}` : `«${label}»: руки не найдены`);
-    } catch (err) { report.push(`${file.name}: ${err.message}`); }
-  }
-  save(); renderLabels();
-  busy = false; $('vidBtn').disabled = false;
-  $('recStatus').textContent = 'Готово: ' + report.join(', ');
-};
-
-$('exportBtn').onclick = () => {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([localStorage.getItem('sb_samples') || '[]'], { type: 'application/json' }));
-  a.download = 'signbridge-gestures.json'; a.click(); URL.revokeObjectURL(a.href);
-};
-$('importBtn').onclick = () => $('importFile').click();
-$('importFile').onchange = async e => {
-  const file = e.target.files[0]; if (!file) return;
-  try {
-    const data = JSON.parse(await file.text());
-    const good = Array.isArray(data) ? data.filter(validSample) : [];
-    if (!good.length) throw new Error('в файле нет жестов');
-    samples.push(...good.map(s => ({ label: s.label.trim(), f: s.f }))); save(); renderLabels();
-    $('recStatus').textContent = `Импортировано кадров: ${good.length}`;
-  } catch (err) { $('recStatus').textContent = 'Не удалось импортировать: ' + err.message; }
-  e.target.value = '';
-};
-
-// ---------- speech -> text ----------
-const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let sr = null, listening = false, lines = [];
-function renderCaps(partial = '') {
-  const box = $('captions'); box.replaceChildren();
-  for (const l of lines.slice(-6)) { const d = document.createElement('div'); d.textContent = l; box.append(d); }
-  if (partial) { const d = document.createElement('div'); d.className = 'partial'; d.textContent = partial; box.append(d); }
-}
-function setMic(on) {
-  listening = on;
-  $('micBtn').textContent = on ? '⏹ Остановить' : '🎤 Начать слушать';
-  $('micBtn').classList.toggle('on', on);
-  $('micStatus').textContent = on ? 'Слушаю…' : '';
-}
-if (!SR) {
-  $('micBtn').disabled = true;
-  $('micStatus').textContent = 'Этот браузер не умеет распознавать речь — откройте страницу в Chrome.';
-} else {
-  $('micBtn').onclick = () => {
-    if (listening) { setMic(false); sr.stop(); return; }
-    sr = new SR(); sr.lang = $('lang').value; sr.continuous = true; sr.interimResults = true;
-    sr.onresult = e => {
-      let partial = '';
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const t = e.results[i][0].transcript.trim();
-        if (e.results[i].isFinal) { if (t) lines.push(t); } else partial += t + ' ';
-      }
-      renderCaps(partial);
-    };
-    sr.onerror = e => {
-      if (e.error === 'no-speech' || e.error === 'aborted') return;
-      setMic(false); $('micStatus').textContent = 'Ошибка микрофона: ' + e.error;
-    };
-    sr.onend = () => { if (listening) sr.start(); }; // Chrome stops after silence; keep going until the user stops
-    sr.start(); setMic(true);
-  };
-  $('lang').onchange = () => { if (listening) { setMic(false); sr.stop(); } };
-}
-$('capClear').onclick = () => { lines = []; renderCaps(); };
-</script>
+<script type="module" src="/app.js"></script>
 </body>
 </html>
