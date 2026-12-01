@@ -17,7 +17,8 @@ logEvent('session_start', { team });
 // ---------- tabs ----------
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
   document.querySelectorAll('.tab').forEach(x => x.setAttribute('aria-selected', x === t));
-  for (const id of ['signs', 'speech', 'dictionary', 'stats']) $(id).classList.toggle('hidden', t.dataset.tab !== id);
+  for (const id of ['signs', 'speech', 'speechSigns', 'dictionary', 'stats']) $(id).classList.toggle('hidden', t.dataset.tab !== id);
+  if (listening && t.dataset.tab !== 'speech') { setMic(false); sr.stop(); } // one recognizer at a time
 });
 
 // ---------- dictionary ----------
@@ -26,6 +27,7 @@ export async function reloadSigns() {
   try { signs = await api('GET', '/signs'); } catch (e) { signs = []; $('dist').textContent = 'Не удалось загрузить словарь: ' + e.message; return; }
   if (!signs.some(s => s.samples.length)) $('dist').textContent = 'Сначала запишите жесты во вкладке «Словарь»';
 }
+export const getSigns = () => signs;
 const label = g => { const s = signs.find(x => x.gloss === g); return s ? (s.ru ? `${s.kk} / ${s.ru}` : s.kk) : g; };
 
 // ---------- phrase ----------

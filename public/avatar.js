@@ -184,7 +184,7 @@ export async function createAvatar(container) {
       setPose(frame || null);
       requestRender();
     },
-    async play(items, { speed = 1, onWord } = {}) {
+    async play(items, { speed = 1, onWord, onItem } = {}) {
       avatar.stop(false);
       const token = ++playToken;
       const live = () => token === playToken && !disposed;
@@ -192,6 +192,7 @@ export async function createAvatar(container) {
       for (const it of items || []) {
         if (!live()) return;
         let prev = snapshot();
+        onItem?.(it);
         if (it.word != null) {
           onWord?.(it.word);
           await animate(WORD, (t) => { setPose(null); blendFrom(prev, t / BLEND); });
