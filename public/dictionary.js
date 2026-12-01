@@ -16,7 +16,7 @@ async function refresh() {
   if (!signs.length) ul.append(el('li', 'Словарь пуст'));
   for (const s of signs) {
     const li = el('li'); li.style.cssText = 'flex-wrap:wrap;gap:6px';
-    li.append(el('span', `${s.gloss} · ${s.kk} · ${s.ru} (записей: ${s.samples.length})`));
+    li.append(el('span', `${s.gloss} · ${s.kk}${s.ru ? ' · ' + s.ru : ''} (записей: ${s.samples.length})`));
     const b = el('span'); b.className = 'row'; b.style.margin = 0;
     b.append(el('button', 'Изменить', { onclick: () => startEdit(s) }), el('button', 'Удалить жест', { onclick: () => delSign(s) }));
     li.append(b);
@@ -32,13 +32,13 @@ const run = async f => { try { await f(); } catch (e) { say('Ошибка: ' + e
 
 // ---- sign form ----
 function startEdit(s) {
-  editId = s.id; $('fGloss').value = s.gloss; $('fKk').value = s.kk; $('fRu').value = s.ru;
+  editId = s.id; $('fGloss').value = s.gloss; $('fKk').value = s.kk;
   $('fSave').textContent = 'Сохранить'; $('fCancel').classList.remove('hidden');
 }
 function endEdit() { editId = null; $('signForm').reset(); $('fSave').textContent = 'Добавить жест'; $('fCancel').classList.add('hidden'); }
 $('fCancel').onclick = endEdit;
 $('signForm').onsubmit = e => { e.preventDefault(); run(async () => {
-  const body = { gloss: $('fGloss').value.trim(), kk: $('fKk').value.trim(), ru: $('fRu').value.trim() };
+  const body = { gloss: $('fGloss').value.trim(), kk: $('fKk').value.trim() };
   await (editId ? api('PUT', '/signs/' + editId, body) : api('POST', '/signs', body));
   endEdit(); say('Сохранено'); await refresh();
 }); };

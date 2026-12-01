@@ -46,8 +46,9 @@ function readJson(req) {
 }
 
 function signBody(b) {
-  if (!b || !str(b.gloss) || !str(b.kk) || !str(b.ru)) throw new HttpError(400, 'gloss, kk, ru must be non-empty strings up to 100 chars');
-  return { gloss: b.gloss.trim(), kk: b.kk.trim(), ru: b.ru.trim() };
+  // ru is optional: sentences get their Russian from Claude
+  if (!b || !str(b.gloss) || !str(b.kk) || (b.ru != null && b.ru !== '' && !str(b.ru))) throw new HttpError(400, 'gloss and kk must be non-empty strings up to 100 chars; ru is optional');
+  return { gloss: b.gloss.trim(), kk: b.kk.trim(), ru: (b.ru ?? '').trim() };
 }
 
 export function createServer({ db, sentence, cacheDir, dictFile, fetchImpl = fetch }) {

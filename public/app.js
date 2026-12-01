@@ -26,7 +26,7 @@ export async function reloadSigns() {
   try { signs = await api('GET', '/signs'); } catch (e) { signs = []; $('dist').textContent = 'Не удалось загрузить словарь: ' + e.message; return; }
   if (!signs.some(s => s.samples.length)) $('dist').textContent = 'Сначала запишите жесты во вкладке «Словарь»';
 }
-const label = g => { const s = signs.find(x => x.gloss === g); return s ? `${s.kk} / ${s.ru}` : g; };
+const label = g => { const s = signs.find(x => x.gloss === g); return s ? (s.ru ? `${s.kk} / ${s.ru}` : s.kk) : g; };
 
 // ---------- phrase ----------
 // Default 0.35: DTW cost is RMS per feature in palm-length units; repeats of one sign land near 0.1-0.3, different signs above ~0.5. Task 9 tunes it.
