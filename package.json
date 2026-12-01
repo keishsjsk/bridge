@@ -1,1 +1,1 @@
-{"name":"signbridge","type":"module","scripts":{"start":"node server.js","test":"node --test"}}
+{"name":"signbridge","type":"module","engines":{"node":">=22.13"},"scripts":{"start":"node start.js","test":"node --test"}}

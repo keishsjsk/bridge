@@ -208,7 +208,7 @@ export function createServer({ db, sentence, cacheDir, dictFile, fetchImpl = fet
   });
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+export function main() {
   fs.mkdirSync(path.join(ROOT, 'data'), { recursive: true });
   const db = openDb(path.join(ROOT, 'data', 'signbridge.db'));
   const dictFile = path.join(ROOT, 'dictionary', 'signbridge-dictionary.json');
@@ -221,3 +221,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   createServer({ db, sentence: makeSentence({}), dictFile, cacheDir: path.join(ROOT, 'data', 'mediapipe') }).listen(5173, '127.0.0.1', () => console.log('SignBridge: http://localhost:5173'));
 }
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
