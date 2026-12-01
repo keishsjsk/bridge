@@ -1,4 +1,4 @@
-import { api, logEvent, onFrame, reloadSigns, getLandmarkers, setBusy, toHands } from './app.js';
+import { api, logEvent, onFrame, reloadSigns, getLandmarkers, setBusy, toHands, drawSkeleton } from './app.js';
 import { frameFeatures } from './recognize.js';
 const $ = id => document.getElementById(id);
 const MIN = 5, MAX = 120;
@@ -62,6 +62,11 @@ onFrame((hands, face) => {
   const main = $('video'), pv = $('dPreview');
   if (pv.srcObject !== main.srcObject) { pv.srcObject = main.srcObject; pv.play().catch(() => {}); pv.className = main.className; }
   $('dHint').classList.toggle('hidden', !!main.srcObject);
+  const ov = $('dOverlay'), g = ov.getContext('2d');
+  if (ov.width !== main.videoWidth) { ov.width = main.videoWidth; ov.height = main.videoHeight; }
+  ov.className = main.className;
+  g.clearRect(0, 0, ov.width, ov.height);
+  drawSkeleton(g, hands, face);
   if (recording && hands.length && recording.length < MAX) { if (face) recording.push(frameFeatures(hands, face, main.videoWidth / main.videoHeight)); else noFace++; }
   if (recording && recording.length >= MAX) stopRec();
 });

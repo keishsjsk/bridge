@@ -110,7 +110,7 @@ li{display:flex;justify-content:space-between;align-items:center;padding:6px 0;b
       <ul id="signList"></ul>
     </div>
     <div class="card">
-      <div class="stage"><video id="dPreview" playsinline muted></video><div id="dHint" class="mut" style="position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:8px">Камера выключена</div></div>
+      <div class="stage"><video id="dPreview" playsinline muted></video><canvas id="dOverlay"></canvas><div id="dHint" class="mut" style="position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:8px">Камера выключена</div></div>
       <div class="row"><button id="dCam">Включить камеру</button></div>
       <label class="row"><input type="checkbox" id="consent"> Человек в кадре согласен, что точки его рук и лица сохранятся в словаре</label>
       <div class="row">
