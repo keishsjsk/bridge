@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, isValidFrames } from './db.js';
+import { makeSentence } from './sentence.js';
 import { loadDictionary, saveDictionary } from './dictsync.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -173,6 +174,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.error(e.message);
     process.exit(1);
   }
-  const sentence = async () => { throw new Error('sentence not configured'); }; // replaced in Task 3
-  createServer({ db, sentence, dictFile }).listen(5173, '127.0.0.1', () => console.log('SignBridge: http://localhost:5173'));
+  createServer({ db, sentence: makeSentence({}), dictFile }).listen(5173, '127.0.0.1', () => console.log('SignBridge: http://localhost:5173'));
 }
