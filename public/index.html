@@ -42,6 +42,7 @@ li{display:flex;justify-content:space-between;align-items:center;padding:6px 0;b
   <div role="tablist">
     <button class="tab" role="tab" aria-selected="true" data-tab="signs">Жесты → текст</button>
     <button class="tab" role="tab" aria-selected="false" data-tab="speech">Речь → текст</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="dictionary">Словарь</button>
   </div>
 </header>
 <main>
@@ -92,8 +93,40 @@ li{display:flex;justify-content:space-between;align-items:center;padding:6px 0;b
     <div class="mut">В Chrome звук для распознавания отправляется на серверы Google.</div>
   </div>
 </section>
+<section id="dictionary" class="hidden">
+  <div class="grid">
+    <div class="card">
+      <form id="signForm" class="row">
+        <input id="fGloss" placeholder="Название (gloss)" required maxlength="100" aria-label="Название">
+        <input id="fKk" placeholder="Қазақша" required maxlength="100" aria-label="Қазақша">
+        <input id="fRu" placeholder="Русский" required maxlength="100" aria-label="Русский">
+        <button id="fSave">Добавить жест</button>
+        <button type="button" id="fCancel" class="hidden">Отмена</button>
+      </form>
+      <ul id="signList"></ul>
+    </div>
+    <div class="card">
+      <div class="stage"><video id="dPreview" playsinline muted></video></div>
+      <label class="row"><input type="checkbox" id="consent"> Человек в кадре согласен, что точки его рук и лица сохранятся в словаре</label>
+      <div class="row">
+        <select id="recSign" aria-label="Жест для записи"></select>
+        <button id="recBtn">Записать (удерживайте)</button>
+        <label>Видео: <input type="file" id="vidFiles" accept="video/*" multiple></label>
+      </div>
+      <div class="mut">Видео: имя файла = название жеста. На жест нужно 3–5 записей.</div>
+      <canvas id="replay" width="220" height="220" style="position:static;width:220px;height:220px;background:#000;margin-top:8px"></canvas>
+      <div id="dStatus" class="mut" role="status"></div>
+      <div class="row">
+        <button id="expBtn">Экспорт словаря</button>
+        <label>Импорт <input type="file" id="impFile" accept="application/json,.json"></label>
+        <label><input type="checkbox" id="team"> Это устройство команды</label>
+      </div>
+    </div>
+  </div>
+</section>
 </main>
 
 <script type="module" src="/app.js"></script>
+<script type="module" src="/dictionary.js"></script>
 </body>
 </html>

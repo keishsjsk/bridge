@@ -17,8 +17,7 @@ logEvent('session_start', { team });
 // ---------- tabs ----------
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
   document.querySelectorAll('.tab').forEach(x => x.setAttribute('aria-selected', x === t));
-  $('signs').classList.toggle('hidden', t.dataset.tab !== 'signs');
-  $('speech').classList.toggle('hidden', t.dataset.tab !== 'speech');
+  for (const id of ['signs', 'speech', 'dictionary']) $(id).classList.toggle('hidden', t.dataset.tab !== id);
 });
 
 // ---------- dictionary ----------

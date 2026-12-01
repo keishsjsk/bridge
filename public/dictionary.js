@@ -1,0 +1,147 @@
+import { api, onFrame, reloadSigns, getLandmarkers, setBusy, toHands } from './app.js';
+import { frameFeatures } from './recognize.js';
+const $ = id => document.getElementById(id);
+const MIN = 5, MAX = 120;
+const say = (t, err) => { $('dStatus').textContent = t; $('dStatus').style.color = err ? '#ff8a8a' : ''; };
+const el = (tag, text, props) => { const e = document.createElement(tag); if (text != null) e.textContent = text; return Object.assign(e, props); };
+
+let signs = [], editId = null;
+async function refresh() {
+  await reloadSigns();
+  try { signs = await api('GET', '/signs'); } catch (e) { return say('Не удалось загрузить словарь: ' + e.message, true); }
+  const keep = $('recSign').value;
+  $('recSign').replaceChildren(...signs.map(s => el('option', s.gloss, { value: s.id })));
+  if (signs.some(s => String(s.id) === keep)) $('recSign').value = keep;
+  const ul = $('signList'); ul.replaceChildren();
+  if (!signs.length) ul.append(el('li', 'Словарь пуст'));
+  for (const s of signs) {
+    const li = el('li'); li.style.cssText = 'flex-wrap:wrap;gap:6px';
+    li.append(el('span', `${s.gloss} · ${s.kk} · ${s.ru} (записей: ${s.samples.length})`));
+    const b = el('span'); b.className = 'row'; b.style.margin = 0;
+    b.append(el('button', 'Изменить', { onclick: () => startEdit(s) }), el('button', 'Удалить жест', { onclick: () => delSign(s) }));
+    li.append(b);
+    const sl = el('div'); sl.style.cssText = 'width:100%;display:flex;gap:6px;flex-wrap:wrap;align-items:center';
+    s.samples.forEach((m, i) => sl.append(
+      el('span', `#${i + 1} (${m.frames.length} кадр., ${m.source === 'video' ? 'видео' : 'камера'})`),
+      el('button', '▶', { title: 'Показать запись', onclick: () => replay(m.frames) }),
+      el('button', 'Удалить', { onclick: () => delSample(m) })));
+    li.append(sl); ul.append(li);
+  }
+}
+const run = async f => { try { await f(); } catch (e) { say('Ошибка: ' + e.message, true); } };
+
+// ---- sign form ----
+function startEdit(s) {
+  editId = s.id; $('fGloss').value = s.gloss; $('fKk').value = s.kk; $('fRu').value = s.ru;
+  $('fSave').textContent = 'Сохранить'; $('fCancel').classList.remove('hidden');
+}
+function endEdit() { editId = null; $('signForm').reset(); $('fSave').textContent = 'Добавить жест'; $('fCancel').classList.add('hidden'); }
+$('fCancel').onclick = endEdit;
+$('signForm').onsubmit = e => { e.preventDefault(); run(async () => {
+  const body = { gloss: $('fGloss').value.trim(), kk: $('fKk').value.trim(), ru: $('fRu').value.trim() };
+  await (editId ? api('PUT', '/signs/' + editId, body) : api('POST', '/signs', body));
+  endEdit(); say('Сохранено'); await refresh();
+}); };
+const delSign = s => run(async () => {
+  if (!confirm(`Удалить жест «${s.gloss}» и все его записи?`)) return;
+  await api('DELETE', '/signs/' + s.id); say('Жест удалён'); await refresh();
+});
+const delSample = m => run(async () => { await api('DELETE', '/samples/' + m.id); await refresh(); });
+
+// ---- consent (per page load) ----
+const gate = () => { const on = $('consent').checked; $('recBtn').disabled = !on; $('vidFiles').disabled = !on; };
+$('consent').onchange = gate; gate();
+
+// ---- camera recording ----
+let recording = null;
+onFrame((hands, face) => {
+  const main = $('video'), pv = $('dPreview');
+  if (pv.srcObject !== main.srcObject) { pv.srcObject = main.srcObject; pv.play().catch(() => {}); pv.className = main.className; }
+  if (recording && hands.length && recording.length < MAX) recording.push(frameFeatures(hands, face));
+  if (recording && recording.length >= MAX) stopRec();
+});
+const startRec = e => {
+  if (!$('recSign').value) return say('Сначала создайте жест', true);
+  if (!$('video').srcObject) return say('Включите камеру на вкладке «Жесты → текст»', true);
+  e.target.setPointerCapture?.(e.pointerId);
+  recording = []; $('recBtn').classList.add('on'); say('Запись… держите кнопку');
+};
+function stopRec() {
+  if (!recording) return;
+  const frames = recording, id = $('recSign').value; recording = null; $('recBtn').classList.remove('on');
+  if (frames.length < MIN) return say('Рука не попала в кадр', true);
+  run(async () => { await api('POST', `/signs/${id}/samples`, { frames, source: 'camera' }); say(`Записано кадров: ${frames.length}`); await refresh(); });
+}
+$('recBtn').onpointerdown = startRec;
+$('recBtn').onpointerup = $('recBtn').onpointercancel = stopRec;
+
+// ---- video import ----
+const seekTo = (v, t) => new Promise(r => { v.onseeked = r; v.currentTime = t; });
+async function framesFromVideo(file) {
+  const lm = getLandmarkers(); if (!lm) throw new Error('модель ещё загружается');
+  const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.src = URL.createObjectURL(file);
+  setBusy(true);
+  try {
+    await new Promise((ok, no) => { v.onloadeddata = ok; v.onerror = () => no(new Error('не удалось открыть видео')); });
+    const all = [], step = 1 / 15;
+    for (let t = 0; t < v.duration; t += step) {
+      await seekTo(v, t);
+      const ts = performance.now(); // monotonic per landmarker; never the video's currentTime
+      const hands = toHands(lm.hand.detectForVideo(v, ts));
+      if (!hands.length) continue;
+      all.push(frameFeatures(hands, lm.face.detectForVideo(v, ts).faceLandmarks[0] || null));
+    }
+    const cut = Math.floor(all.length * 0.15), mid = all.slice(cut, all.length - cut);
+    if (mid.length < MIN) throw new Error('рука не попала в кадр');
+    return mid.length <= MAX ? mid : Array.from({ length: MAX }, (_, i) => mid[Math.round(i * (mid.length - 1) / (MAX - 1))]);
+  } finally { setBusy(false); URL.revokeObjectURL(v.src); }
+}
+$('vidFiles').onchange = async e => {
+  const files = [...e.target.files]; e.target.value = '';
+  const out = [];
+  for (const f of files) {
+    const gloss = f.name.replace(/\.[^.]+$/, '').trim(), s = signs.find(x => x.gloss === gloss);
+    say(`Обрабатываю ${f.name}…`);
+    try {
+      if (!s) throw new Error(`нет жеста «${gloss}»`);
+      const frames = await framesFromVideo(f);
+      await api('POST', `/signs/${s.id}/samples`, { frames, source: 'video' });
+      out.push(`${f.name}: готово (${frames.length} кадр.)`);
+    } catch (er) { out.push(`${f.name}: ${er.message}`); }
+  }
+  say(out.join('; '), out.some(o => !o.includes('готово'))); await refresh();
+};
+
+// ---- replay: schematic from features (face outline + handshape at the wrist position) ----
+const CHAINS = [[0, 1, 2, 3, 4], [0, 5, 6, 7, 8], [0, 9, 10, 11, 12], [0, 13, 14, 15, 16], [0, 17, 18, 19, 20], [5, 9, 13, 17]];
+let timer = null;
+function drawFrame(c, f) {
+  const g = c.getContext('2d'), S = 110, ox = c.width / 2, oy = c.height * 0.4;
+  g.clearRect(0, 0, c.width, c.height); g.strokeStyle = '#f2b84b'; g.lineWidth = 2;
+  g.beginPath(); g.ellipse(ox, oy + 0.15 * S, 0.5 * S, 0.7 * S, 0, 0, 7); g.stroke();
+  for (let h = 0; h < 2; h++) {
+    const sl = f.slice(h * 69, h * 69 + 69); // 63 shape values then wrist xyz, index-tip xyz
+    if (!sl.some(x => x)) continue;
+    const wx = ox + sl[63] * S, wy = oy + sl[64] * S, k = S * 0.6; // palm is ~0.6 face widths
+    const P = i => [wx + sl[i * 3] * k, wy + sl[i * 3 + 1] * k];
+    g.strokeStyle = h ? '#6fd08c' : '#2f8fef'; g.lineWidth = 3; g.beginPath();
+    for (const ch of CHAINS) ch.forEach((i, j) => { const [x, y] = P(i); j ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.stroke();
+  }
+}
+function replay(frames) {
+  clearInterval(timer); let i = 0;
+  timer = setInterval(() => { if (i >= frames.length) clearInterval(timer); else drawFrame($('replay'), frames[i++]); }, 66);
+}
+
+// ---- export / import / team ----
+$('expBtn').onclick = () => el('a', null, { href: '/api/export', download: 'signbridge-dictionary.json' }).click();
+$('impFile').onchange = e => run(async () => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const r = await api('POST', '/import', JSON.parse(await f.text()));
+  say('Импортировано: ' + JSON.stringify(r)); await refresh();
+});
+try { $('team').checked = localStorage.sb_team === '1'; } catch {}
+$('team').onchange = () => { try { localStorage.sb_team = $('team').checked ? '1' : '0'; } catch {} };
+
+refresh();
