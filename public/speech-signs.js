@@ -1,32 +1,37 @@
 // «Речь → жесты»: spoken/typed phrase -> glosses (server) -> dictionary medoids -> 3D avatar.
 import { api, getSigns, reloadSigns } from './app.js';
-import { createAvatar } from './avatar.js';
 import { medoidSample } from './avatar-pose.js';
 const $ = id => document.getElementById(id);
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const status = t => { $('ssStatus').textContent = t; };
 
 let avatar = null, avatarP = null, last = null, seq = 0;
-const getAvatar = () => avatarP ??= createAvatar($('ssStage')).then(a => (avatar = a), e => { avatarP = null; throw e; });
+// Dynamic import: if three.js can't load, only the 3D part fails; text -> glosses and captions keep working.
+const getAvatar = () => avatarP ??= import('./avatar.js').then(m => m.createAvatar($('ssStage'))).then(a => (avatar = a), e => {
+  avatarP = null;
+  throw new Error(String(e?.message || e).startsWith('Не удалось загрузить 3D') ? e.message : 'Не удалось загрузить 3D-персонажа: ' + (e?.message || e));
+});
 
-const cache = new Map(); // sign id -> { n: sample count, frames }
+const cache = new Map(); // sign id -> { key: joined sample ids, frames }
 function framesOf(s) {
   if (!s.samples.length) return null;
+  const key = s.samples.map(x => x.id).join(); // ids, not count: delete+add keeps the count
   const c = cache.get(s.id);
-  if (c?.n === s.samples.length) return c.frames;
+  if (c?.key === key) return c.frames;
   const frames = medoidSample(s.samples);
-  cache.set(s.id, { n: s.samples.length, frames });
+  cache.set(s.id, { key, frames });
   return frames;
 }
 
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function play(items) {
   const my = ++seq;
-  try {
-    const a = await getAvatar();
-    if (my !== seq) return;
-    $('ssCaption').textContent = '';
-    await a.play(items, { speed: +$('ssSpeed').value, onItem: it => { $('ssCaption').textContent = it.kk ?? it.word; } });
-  } catch (e) { status(e.message); }
+  let a = null;
+  try { a = await getAvatar(); } catch (e) { if (my === seq) status(e.message); }
+  if (my !== seq) return;
+  $('ssCaption').textContent = '';
+  if (a) await a.play(items, { speed: +$('ssSpeed').value, onItem: it => { $('ssCaption').textContent = it.kk ?? it.word; } }).catch(e => { if (my === seq) status(e.message); });
+  else for (const it of items) { if (my !== seq) return; $('ssCaption').textContent = it.kk ?? it.word; await sleep(1000 / +$('ssSpeed').value); }
   if (my === seq) $('ssCaption').textContent = '';
 }
 
@@ -40,7 +45,7 @@ async function show() {
   status('Перевожу…');
   let items;
   try { ({ items } = await api('POST', '/glosses', { text })); } catch (e) { if (my === seq) status('Не удалось перевести: ' + e.message); return; }
-  if (my !== seq) return; // a newer request superseded this one
+  if (my !== seq) return; // superseded: the newer request owns the status
   const byGloss = new Map(signs.map(s => [s.gloss, s]));
   last = items.map(it => {
     const s = it.gloss != null && byGloss.get(it.gloss);
@@ -94,7 +99,7 @@ if (!SR) {
 
 // ---------- tab ----------
 document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
-  if (t.dataset.tab !== 'speechSigns') { stopMic(); seq++; avatar?.stop(); $('ssCaption').textContent = ''; return; }
+  if (t.dataset.tab !== 'speechSigns') { stopMic(); seq++; avatar?.stop(); $('ssCaption').textContent = ''; status(''); return; }
   reloadSigns().then(() => { if (!getSigns().length) status('Словарь пуст — сначала запишите жесты'); });
   getAvatar().catch(e => status(e.message));
 }));
