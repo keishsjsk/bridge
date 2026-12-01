@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildInput, parseReply, makeSentence } from '../sentence.js';
+import { buildInput, parseReply, makeSentence, ARGS } from '../sentence.js';
 
 test('parseReply reads the cli envelope', () => {
   const out = parseReply(JSON.stringify({ type: 'result', result: '{"kk":"Сәлем","ru":"Привет"}' }));
@@ -32,4 +32,9 @@ test('makeSentence serializes calls', async () => {
   const s = makeSentence({ run });
   await Promise.all([s(['a']), s(['b'])]);
   assert.deepEqual(log, ['start', 'end', 'start', 'end']);
+});
+test('cli args isolate from user setup', () => {
+  assert.ok(ARGS.includes('--disable-slash-commands'));
+  assert.equal(ARGS[ARGS.indexOf('--setting-sources') + 1], '');
+  assert.ok(!ARGS.includes('--bare'));
 });
