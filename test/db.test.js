@@ -107,3 +107,11 @@ test('invalid input leaves DB unchanged', () => {
   assert.deepEqual(db.listSigns(), before);
   assert.throws(() => db.addSample(before[0].id, { frames: [[1]], source: 'camera' }), /invalid frames/);
 });
+
+test('null or omitted meta does not break stats', () => {
+  const db = openDb(':memory:');
+  db.addEvent({ sessionId: 'N', type: 'session_start', meta: null });
+  db.addEvent({ sessionId: 'N', type: 'sign_recognized', meta: null });
+  db.addEvent({ sessionId: 'O', type: 'session_start' });
+  assert.deepEqual(db.stats().totals, { sessions: 2, active: 1, signs: 1, sentences: 0, captions: 0 });
+});

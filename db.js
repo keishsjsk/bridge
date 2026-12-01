@@ -86,10 +86,10 @@ export function openDb(path) {
     deleteSign: (id) => q('DELETE FROM signs WHERE id=?').run(id).changes > 0,
     addSample,
     deleteSample: (id) => q('DELETE FROM sign_samples WHERE id=?').run(id).changes > 0,
-    addEvent: ({ sessionId, type, meta }) => { insEvent.run(sessionId, type, meta === undefined ? null : JSON.stringify(meta)); },
+    addEvent: ({ sessionId, type, meta }) => { insEvent.run(sessionId, type, meta == null ? null : JSON.stringify(meta)); },
     stats() {
       const team = new Set(q('SELECT session_id, meta FROM events WHERE type=?').all('session_start')
-        .filter((r) => r.meta && JSON.parse(r.meta).team === true).map((r) => r.session_id));
+        .filter((r) => r.meta && JSON.parse(r.meta)?.team === true).map((r) => r.session_id));
       const days = new Map();
       const empty = () => ({ sessions: new Set(), active: new Set(), signs: 0, sentences: 0, captions: 0 });
       const totals = empty();
