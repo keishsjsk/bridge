@@ -26,5 +26,11 @@ export function saveDictionary(db, file) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp`;
   fs.writeFileSync(tmp, serializeDictionary(db.exportAll()));
-  fs.renameSync(tmp, file);
+  // OneDrive/antivirus can briefly lock the target on Windows.
+  for (let i = 1; ; i++) {
+    try { fs.renameSync(tmp, file); return; } catch (e) {
+      if (i >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
 }

@@ -117,3 +117,16 @@ test('API rejects non-JSON writes (415) and foreign Host (403)', async () => {
   assert.equal((await fetch(s.base + '/api/signs', { headers: { host: `localhost:${port}` } })).status, 200);
   await s.close();
 });
+
+test('failed dictionary file write still returns success and logs', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sbfail-')); // a directory as dictFile makes the save fail
+  const s = await start(undefined, dir);
+  const orig = console.error; const logged = [];
+  console.error = (m) => logged.push(String(m));
+  try {
+    assert.equal((await s.call('POST', '/api/signs', { gloss: 'hi', kk: 'k', ru: 'r' })).status, 201);
+  } finally { console.error = orig; }
+  assert.equal(s.db.listSigns().length, 1);
+  assert.match(logged.join('\n'), /Не удалось сохранить словарь/);
+  await s.close();
+});

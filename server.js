@@ -38,7 +38,13 @@ function signBody(b) {
 }
 
 export function createServer({ db, sentence, dictFile }) {
-  const sync = () => { if (dictFile) saveDictionary(db, dictFile); };
+  // The mutation is already in the DB; a failed file write must not turn it into a 500.
+  const sync = () => {
+    if (!dictFile) return;
+    try { saveDictionary(db, dictFile); } catch (e) {
+      console.error(`Не удалось сохранить словарь в файл ${dictFile}: ${e.message}. Изменения есть в базе, но не в файле — не перезапускайте сервер, пока это не исправлено`);
+    }
+  };
   const hits = new Map(); // sessionId -> timestamps within the last minute
   const limited = (id) => {
     const now = Date.now();
@@ -57,9 +63,7 @@ export function createServer({ db, sentence, dictFile }) {
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] ?? 'application/octet-stream' });
     fs.createReadStream(file).on('error', (e) => {
       console.error(e);
-      if (res.headersSent) return res.destroy();
-      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ error: 'internal error' }));
+      res.destroy(); // headers are already sent
     }).pipe(res);
   };
 

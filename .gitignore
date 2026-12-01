@@ -1,3 +1,4 @@
 data/
 .superpowers/
 node_modules/
+dictionary/*.tmp
