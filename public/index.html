@@ -119,8 +119,7 @@ li{display:flex;justify-content:space-between;align-items:center;padding:6px 0;b
   <div class="grid dgrid">
     <div class="card">
       <form id="signForm" class="row">
-        <input id="fGloss" placeholder="Название (gloss)" required maxlength="100" aria-label="Название">
-        <input id="fKk" placeholder="Қазақша" required maxlength="100" aria-label="Қазақша">
+        <input id="fKk" placeholder="Слово (қазақша)" required maxlength="100" aria-label="Слово">
         <button id="fSave">Добавить жест</button>
         <button type="button" id="fCancel" class="hidden">Отмена</button>
       </form>
@@ -132,10 +131,10 @@ li{display:flex;justify-content:space-between;align-items:center;padding:6px 0;b
       <label class="row"><input type="checkbox" id="consent"> Человек в кадре согласен, что точки его рук и лица сохранятся в словаре</label>
       <div class="row">
         <select id="recSign" aria-label="Жест для записи"></select>
-        <button id="recBtn">Записать (удерживайте)</button>
+        <button id="recBtn">● Записать</button>
         <label>Видео: <input type="file" id="vidFiles" accept="video/*" multiple></label>
       </div>
-      <div class="mut">Видео: имя файла = название жеста. На жест нужно 3–5 записей.</div>
+      <div class="mut">Нажмите «Записать», через 3 секунды покажите жест и опустите руки — запись остановится сама. На жест нужно 3–5 записей. Видео: имя файла = слово.</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
         <canvas id="replay" width="220" height="220" style="position:static;width:220px;height:220px;background:#000"></canvas>
         <div id="dStage" class="stage" style="flex:1 1 220px;min-width:220px;height:240px"></div>

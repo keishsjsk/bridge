@@ -46,6 +46,11 @@ test('sign create, list, sample, delete flow', async () => {
   assert.equal((await s.call('PUT', '/api/signs/999', { gloss: 'z', kk: 'k', ru: 'r' })).status, 404);
   // Russian word is optional: sentences are translated by Claude
   assert.equal((await s.call('POST', '/api/signs', { gloss: 'kitap', kk: 'кітап' })).status, 201);
+  r = await s.call('POST', '/api/signs', { kk: ' су ' });
+  assert.equal(r.status, 201);
+  const made = (await r.json()).id;
+  assert.equal((await (await s.call('GET', '/api/signs')).json()).find((x) => x.id === made).gloss, 'су');
+  assert.equal((await s.call('POST', '/api/signs', { kk: 'су' })).status, 409);
   assert.equal((await s.call('POST', '/api/signs', { gloss: 'x', kk: 'k', ru: 5 })).status, 400);
   r = await s.call('POST', `/api/signs/${id}/samples`, { frames, source: 'camera' });
   assert.equal(r.status, 201);

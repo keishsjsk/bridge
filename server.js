@@ -51,8 +51,9 @@ function readJson(req) {
 }
 
 function signBody(b) {
-  // ru is optional: sentences get their Russian from Claude
-  if (!b || !str(b.gloss) || !str(b.kk) || (b.ru != null && b.ru !== '' && !str(b.ru))) throw new HttpError(400, 'gloss and kk must be non-empty strings up to 100 chars; ru is optional');
+  // ru is optional: sentences get their Russian from Claude; gloss is optional: the Kazakh word names the sign
+  if (b && (b.gloss == null || b.gloss === '')) b = { ...b, gloss: b.kk };
+  if (!b || !str(b.gloss) || !str(b.kk) || (b.ru != null && b.ru !== '' && !str(b.ru))) throw new HttpError(400, 'kk must be a non-empty string up to 100 chars; gloss and ru are optional');
   return { gloss: b.gloss.trim(), kk: b.kk.trim(), ru: (b.ru ?? '').trim() };
 }
 

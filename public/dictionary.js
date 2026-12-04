@@ -10,13 +10,13 @@ async function refresh() {
   await reloadSigns();
   try { signs = await api('GET', '/signs'); } catch (e) { return say('Не удалось загрузить словарь: ' + e.message, true); }
   const keep = $('recSign').value;
-  $('recSign').replaceChildren(...signs.map(s => el('option', s.gloss, { value: s.id })));
+  $('recSign').replaceChildren(...signs.map(s => el('option', s.kk, { value: s.id })));
   if (signs.some(s => String(s.id) === keep)) $('recSign').value = keep;
   const ul = $('signList'); ul.replaceChildren();
   if (!signs.length) ul.append(el('li', 'Словарь пуст'));
   for (const s of signs) {
     const li = el('li'); li.style.cssText = 'flex-wrap:wrap;gap:6px';
-    li.append(el('span', `${s.gloss} · ${s.kk}${s.ru ? ' · ' + s.ru : ''} (записей: ${s.samples.length})`));
+    li.append(el('span', `${s.kk}${s.ru ? ' · ' + s.ru : ''} (записей: ${s.samples.length})`));
     const b = el('span'); b.className = 'row'; b.style.margin = 0;
     b.append(el('button', 'Изменить', { onclick: () => startEdit(s) }), el('button', 'Удалить жест', { onclick: () => delSign(s) }));
     li.append(b);
@@ -28,22 +28,24 @@ async function refresh() {
     li.append(sl); ul.append(li);
   }
 }
-const run = async f => { try { await f(); } catch (e) { say('Ошибка: ' + e.message, true); } };
+const run = async f => { try { await f(); } catch (e) { say(/duplicate gloss/.test(e.message) ? 'Такое слово уже есть в словаре' : 'Ошибка: ' + e.message, true); } };
 
 // ---- sign form ----
 function startEdit(s) {
-  editId = s.id; $('fGloss').value = s.gloss; $('fKk').value = s.kk;
+  editId = s.id; $('fKk').value = s.kk;
   $('fSave').textContent = 'Сохранить'; $('fCancel').classList.remove('hidden');
 }
 function endEdit() { editId = null; $('signForm').reset(); $('fSave').textContent = 'Добавить жест'; $('fCancel').classList.add('hidden'); }
 $('fCancel').onclick = endEdit;
 $('signForm').onsubmit = e => { e.preventDefault(); run(async () => {
-  const body = { gloss: $('fGloss').value.trim(), kk: $('fKk').value.trim() };
-  await (editId ? api('PUT', '/signs/' + editId, body) : api('POST', '/signs', body));
-  endEdit(); say('Сохранено'); await refresh();
+  const kk = $('fKk').value.trim(), body = { gloss: kk, kk }; // the word is the sign's name
+  const r = await (editId ? api('PUT', '/signs/' + editId, body) : api('POST', '/signs', body));
+  const created = !editId && r?.id;
+  endEdit(); await refresh();
+  if (created) { $('recSign').value = r.id; say(`«${kk}» добавлено — теперь нажмите «Записать»`); } else say('Сохранено');
 }); };
 const delSign = s => run(async () => {
-  if (!confirm(`Удалить жест «${s.gloss}» и все его записи?`)) return;
+  if (!confirm(`Удалить жест «${s.kk}» и все его записи?`)) return;
   await api('DELETE', '/signs/' + s.id); say('Жест удалён'); await refresh();
 });
 const delSample = m => run(async () => { await api('DELETE', '/samples/' + m.id); await refresh(); });
@@ -56,7 +58,7 @@ $('consent').onchange = gate; gate();
 // Frames without a face get zero position features, which would erase chin/forehead, so they are skipped.
 const NOFACE = 'Лицо не видно в кадре — запишите ещё раз';
 const faceCheck = (kept, noFace) => (kept + noFace >= MIN && noFace * 2 > kept + noFace ? NOFACE : kept < MIN ? 'Рука не попала в кадр' : null);
-let recording = null, noFace = 0;
+let recording = null, noFace = 0, idle = 0, waited = 0, countdown = null;
 $('dCam').onclick = () => $('camBtn').click();
 onFrame((hands, face) => {
   const main = $('video'), pv = $('dPreview');
@@ -67,25 +69,34 @@ onFrame((hands, face) => {
   ov.className = main.className;
   g.clearRect(0, 0, ov.width, ov.height);
   drawSkeleton(g, hands, face);
-  if (recording && hands.length && recording.length < MAX) { if (face) recording.push(frameFeatures(hands, face, main.videoWidth / main.videoHeight)); else noFace++; }
-  if (recording && recording.length >= MAX) stopRec();
+  if (recording) {
+    if (hands.length) { idle = 0; if (face) recording.push(frameFeatures(hands, face, main.videoWidth / main.videoHeight)); else noFace++; }
+    // Hands lowered after the sign (~0.5 s), the 4 s cap, or ~10 s with no hands at all ends the take.
+    else if ((recording.length + noFace >= MIN && ++idle >= 15) || ++waited >= 300) return stopRec();
+    if (recording.length >= MAX) stopRec();
+  }
 });
-const startRec = e => {
-  if (!$('recSign').value) return say('Сначала создайте жест', true);
-  if (!$('video').srcObject) return say('Нажмите «Включить камеру»', true);
-  e.target.setPointerCapture?.(e.pointerId);
-  recording = []; noFace = 0; $('recBtn').classList.add('on'); say('Запись… держите кнопку');
+const recUi = on => { $('recBtn').classList.toggle('on', on); $('recBtn').textContent = on ? '■ Стоп' : '● Записать'; };
+const startRec = () => {
+  if (recording || countdown) return stopRec(); // second click stops early or cancels the countdown
+  if (!$('recSign').value) return say('Сначала добавьте слово слева', true);
+  if (!$('video').srcObject) return say('Сначала нажмите «Включить камеру»', true);
+  let n = 3; recUi(true); say(`Приготовьтесь… ${n}`);
+  countdown = setInterval(() => {
+    if (--n > 0) return say(`Приготовьтесь… ${n}`);
+    clearInterval(countdown); countdown = null;
+    recording = []; noFace = idle = waited = 0; say('Запись! Покажите жест, потом опустите руки');
+  }, 1000);
 };
 function stopRec() {
+  if (countdown) { clearInterval(countdown); countdown = null; recUi(false); return say('Запись отменена'); }
   if (!recording) return;
-  const frames = recording, id = $('recSign').value; recording = null; $('recBtn').classList.remove('on');
+  const frames = recording, id = $('recSign').value; recording = null; recUi(false);
   const bad = faceCheck(frames.length, noFace);
   if (bad) return say(bad, true);
   run(async () => { await api('POST', `/signs/${id}/samples`, { frames, source: 'camera' }); say(`Записано кадров: ${frames.length}`); await refresh(); });
 }
-$('recBtn').oncontextmenu = e => e.preventDefault();
-$('recBtn').onpointerdown = startRec;
-$('recBtn').onpointerup = $('recBtn').onpointercancel = stopRec;
+$('recBtn').onclick = startRec;
 
 // ---- video import ----
 const seekTo = (v, t) => new Promise((ok, no) => {
@@ -122,7 +133,7 @@ $('vidFiles').onchange = async e => {
   const out = [];
   $('vidFiles').disabled = $('recBtn').disabled = true;
   try { for (const f of files) {
-    const gloss = f.name.replace(/\.[^.]+$/, '').trim(), s = signs.find(x => x.gloss.trim().toLowerCase() === gloss.toLowerCase());
+    const gloss = f.name.replace(/\.[^.]+$/, '').trim(), s = signs.find(x => [x.gloss, x.kk].some(k => k.trim().toLowerCase() === gloss.toLowerCase()));
     say(`Обрабатываю ${f.name}…`);
     try {
       if (!s) throw new Error(`нет жеста «${gloss}»`);
