@@ -1,0 +1,12 @@
+const {chromium}=require('C:/Users/nuku2/AppData/Local/npm-cache/_npx/9833c18b2d85bc59/node_modules/playwright-core');
+const sharp=null;const d='C:/projects/bridgeproject/landing/banner/';
+(async()=>{const b=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'});
+const p=await b.newPage({viewport:{width:2276,height:5121},deviceScaleFactor:1});
+await p.goto('file:///'+d+'banner.html');await p.evaluate(()=>document.fonts.ready);await p.waitForTimeout(500);
+await p.screenshot({path:d+'banner.png'});
+await p.screenshot({path:d+'banner-below-header.png',clip:{x:0,y:240,width:2276,height:4881}});
+await p.pdf({path:d+'banner.pdf',width:'2276px',height:'5121px',printBackground:true,pageRanges:'1'});
+await p.evaluate(()=>document.getElementById('b').classList.add('nocontacts'));
+await p.screenshot({path:d+'banner-nocontacts.png'});
+await p.screenshot({path:d+'banner-below-header-nocontacts.png',clip:{x:0,y:240,width:2276,height:4881}});
+await b.close()})();

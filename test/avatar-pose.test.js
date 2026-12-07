@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FRAME_LEN, frameFeatures } from '../public/recognize.js';
 import { FACE } from '../public/recognize.js';
-import { framePose, solveTwoBone, palmBasis, medoidSample, DEFAULT_WRIST } from '../public/avatar-pose.js';
+import { framePose, solveTwoBone, palmBasis, medoidSample, DEFAULT_WRIST, pushFront, torsoRadii, limitWrist, softClamp } from '../public/avatar-pose.js';
 
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, `${a} != ${b}`);
 const nearV = (a, b) => a.forEach((v, i) => near(v, b[i]));
@@ -20,8 +20,16 @@ test('empty and single-slot frames', () => {
   const p = framePose(frame(0, 0, 0));
   assert.ok(p.R); assert.equal(p.L, null);
 });
+test('hands are assigned to the arm on their own side', () => {
+  const two = (xr, xl) => { const f = frame(xr, 0, 0); f.splice(69, 69, ...frame(xl, 0, 0).slice(0, 69)); return f; };
+  assert.ok(framePose(two(1, -1)).R.wrist[0] < framePose(two(1, -1)).L.wrist[0]); // crossed slots are swapped
+  near(framePose(two(-1, 1)).R.wrist[0], -1); // already right: untouched
+  const lone = framePose(frame(1.2, 0, 0)); // lone hand far on the image-right goes to the left arm
+  assert.equal(lone.R, null); assert.ok(lone.L);
+  assert.ok(framePose(frame(-1.2, 0, 0)).R);
+});
 test('y flips up, z clamps, face flag 0 gives default wrist', () => {
-  assert.equal(framePose(frame(0.5, 1, 0)).R.wrist[1], -1);
+  assert.equal(framePose(frame(0.2, 1, 0)).R.wrist[1], -1);
   near(framePose(frame(0, 0, -5)).R.wrist[2], 0.3);
   near(framePose(frame(0, 0, 5)).R.wrist[2], -0.3);
   near(framePose(frame(0, 0, -0.1)).R.wrist[2], 0.2); // z doubled back
@@ -76,4 +84,53 @@ test('frameFeatures -> framePose round trip (layout guard)', () => {
   nearV(R.wrist, [0, -1.5, 0]);
   // tip lm[8]: dx 0.08/0.1, dy up 0.16/0.1, z toward the camera 0.08/0.1 -> +z
   nearV(R.points[8], [0.8, 1.6, 0.8]);
+});
+
+test('pushFront moves a point inside the torso in front of it, keeping x/y', () => {
+  const [, rz] = torsoRadii(1.2);
+  const p = pushFront([0.05, 1.2, 0], 0.05);
+  assert.deepEqual([p[0], p[1]], [0.05, 1.2]);
+  assert.ok(p[2] >= rz + 0.04, `z ${p[2]}`); // beyond the chest surface at that x (ellipse shrinks off-centre)
+  assert.ok(pushFront([0, 1.2, -0.05], 0.05)[2] > 0); // behind the centre plane goes to the front, not through
+});
+test('pushFront leaves points in front, beside, above or invalid untouched and is continuous at the edge', () => {
+  const front = [0, 1.2, 0.5], side = [0.5, 1.2, 0], above = [0, 1.9, 0];
+  assert.equal(pushFront(front, 0.05), front);
+  assert.equal(pushFront(side, 0.05), side);
+  assert.equal(pushFront(above, 0.05), above);
+  const bad = [NaN, 1.2, 0];
+  assert.equal(pushFront(bad, 0.05), bad);
+  const [rx] = torsoRadii(1.2);
+  near(pushFront([rx + 0.0499, 1.2, 0], 0.05)[2], 0, 0.02);
+});
+test('solveTwoBone with keepOut: arm stretched across the chest bulges the elbow out, lengths stay exact', () => {
+  const sh = [0.2, 1.27, 0], target = [-0.35, 1.3, 0.05], keep = (p) => pushFront(p, 0.04);
+  const wrist = keep(target);
+  const { elbow, reach } = solveTwoBone(sh, wrist, 0.23, 0.2, [0.6, -1, 0.3], keep);
+  near(dist(sh, elbow), 0.23, 1e-6); near(dist(elbow, reach), 0.2, 1e-6);
+  const mid = (a, b) => a.map((v, i) => (v + b[i]) / 2);
+  for (const q of [elbow, mid(sh, elbow), mid(elbow, reach)]) assert.ok(dist(keep(q), q) < 0.006, `inside torso: ${q}`);
+  const plain = solveTwoBone(sh, wrist, 0.23, 0.2, [0.6, -1, 0.3]); // without keepOut the elbow sinks into the chest
+  assert.ok(dist(keep(plain.elbow), plain.elbow) > 0.02);
+});
+
+test('pushFront moves a point inside the head to the front, keeping x/y; chin-touching distance is allowed', () => {
+  const p = pushFront([0.02, 1.52, 0.02], 0.05);
+  assert.deepEqual([p[0], p[1]], [0.02, 1.52]);
+  assert.ok(p[2] > 0.11, `z ${p[2]}`); // head half-depth 0.115 (less the smaller head margin falloff)
+  const front = [0, 1.52, 0.2]; assert.equal(pushFront(front, 0.05), front);
+  assert.ok(pushFront([0, 1.5, 0.1], 0.05)[2] >= 0.1); // never pulled back
+  assert.deepEqual(pushFront([0.3, 1.52, 0], 0.05), [0.3, 1.52, 0]); // beside the head: untouched
+});
+test('limitWrist: hyperextension is clamped to the limit, in-range angles are unchanged', () => {
+  const d = Math.PI / 180;
+  const [fl, dv] = limitWrist(-90 * d, 0);
+  assert.ok(fl >= -55 * d - 1e-9 && fl < -50 * d, `ext ${fl / d}`);
+  assert.equal(dv, 0);
+  const [f2, d2] = limitWrist(40 * d, -20 * d);
+  near(f2, 40 * d); near(d2, -20 * d);
+  const [f3, d3] = limitWrist(150 * d, 90 * d);
+  assert.ok(f3 <= 75 * d && d3 <= 20 * d);
+  assert.ok(limitWrist(-60 * d, 0)[0] < limitWrist(-56 * d, 0)[0] + 1e-12); // never beyond the limit and monotone
+  near(softClamp(0.1, -1, 1, 0.2), 0.1);
 });

@@ -2,7 +2,7 @@ import { api, logEvent, onFrame, reloadSigns, getLandmarkers, setBusy, toHands, 
 import { frameFeatures } from './recognize.js';
 const $ = id => document.getElementById(id);
 const MIN = 5, MAX = 120;
-const say = (t, err) => { $('dStatus').textContent = t; $('dStatus').style.color = err ? '#ff8a8a' : ''; };
+const say = (t, err) => { $('dStatus').textContent = t; $('dStatus').style.color = err ? '#b3261e' : ''; };
 const el = (tag, text, props) => { const e = document.createElement(tag); if (text != null) e.textContent = text; return Object.assign(e, props); };
 
 let signs = [], editId = null;

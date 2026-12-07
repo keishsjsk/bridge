@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "signbridge", "runtimeExecutable": "node", "runtimeArgs": ["start.js"], "port": 5173 }
+  ]
+}

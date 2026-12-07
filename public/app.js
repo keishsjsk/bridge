@@ -17,8 +17,7 @@ logEvent('session_start', { team });
 // ---------- tabs ----------
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
   document.querySelectorAll('.tab').forEach(x => x.setAttribute('aria-selected', x === t));
-  for (const id of ['signs', 'speech', 'speechSigns', 'dictionary', 'stats']) $(id).classList.toggle('hidden', t.dataset.tab !== id);
-  if (listening && t.dataset.tab !== 'speech') { setMic(false); sr.stop(); } // one recognizer at a time
+  for (const id of ['signs', 'speechSigns', 'dictionary', 'stats']) $(id).classList.toggle('hidden', t.dataset.tab !== id);
 });
 
 // ---------- dictionary ----------
@@ -169,44 +168,3 @@ function onSigns(hands, faceLm) {
 }
 
 reloadSigns();
-
-// ---------- speech -> text ----------
-const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let sr = null, listening = false, lines = [];
-function renderCaps(partial = '') {
-  const box = $('captions'); box.replaceChildren();
-  for (const l of lines.slice(-6)) { const d = document.createElement('div'); d.textContent = l; box.append(d); }
-  if (partial) { const d = document.createElement('div'); d.className = 'partial'; d.textContent = partial; box.append(d); }
-}
-function setMic(on) {
-  listening = on;
-  $('micBtn').textContent = on ? '⏹ Остановить' : '🎤 Начать слушать';
-  $('micBtn').classList.toggle('on', on);
-  $('micStatus').textContent = on ? 'Слушаю…' : '';
-}
-if (!SR) {
-  $('micBtn').disabled = true;
-  $('micStatus').textContent = 'Этот браузер не умеет распознавать речь — откройте страницу в Chrome.';
-} else {
-  $('micBtn').onclick = () => {
-    if (listening) { setMic(false); sr.stop(); return; }
-    logEvent('captions_started');
-    sr = new SR(); sr.lang = $('lang').value; sr.continuous = true; sr.interimResults = true;
-    sr.onresult = e => {
-      let partial = '';
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const t = e.results[i][0].transcript.trim();
-        if (e.results[i].isFinal) { if (t) lines.push(t); } else partial += t + ' ';
-      }
-      renderCaps(partial);
-    };
-    sr.onerror = e => {
-      if (e.error === 'no-speech' || e.error === 'aborted') return;
-      setMic(false); $('micStatus').textContent = 'Ошибка микрофона: ' + e.error;
-    };
-    sr.onend = () => { if (listening) sr.start(); }; // Chrome stops after silence; keep going until the user stops
-    sr.start(); setMic(true);
-  };
-  $('lang').onchange = () => { if (listening) { setMic(false); sr.stop(); } };
-}
-$('capClear').onclick = () => { lines = []; renderCaps(); };

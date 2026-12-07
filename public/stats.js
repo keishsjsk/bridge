@@ -1,6 +1,6 @@
 import { api } from './app.js';
 const $ = id => document.getElementById(id);
-const TOTALS = ['sessions', 'active', 'signs', 'sentences', 'captions'];
+const TOTALS = ['sessions', 'active', 'signs', 'sentences'];
 
 async function load() {
   $('statRefresh').disabled = true;
@@ -10,7 +10,7 @@ async function load() {
     const rows = $('statRows'); rows.replaceChildren();
     for (const d of days) {
       const tr = document.createElement('tr');
-      for (const v of [d.day, d.sessions, d.active, d.signs, d.sentences, d.captions]) {
+      for (const v of [d.day, d.sessions, d.active, d.signs, d.sentences]) {
         const td = document.createElement('td'); td.textContent = String(v); tr.append(td);
       }
       rows.append(tr);

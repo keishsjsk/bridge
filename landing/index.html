@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bridge — жесты и речь в одном диалоге</title>
+<meta name="description" content="Bridge переводит казахский жестовый язык в текст, а речь — в жесты.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Bridge — жесты и речь в одном диалоге">
+<meta property="og:description" content="Казахский жестовый язык в текст, речь — в жесты.">
+<meta property="og:image" content="https://keishsjsk.github.io/bridge-/img/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="img/favicon.png"><link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--cream:#F5F8FD;--ink:#1B2230;--gold:#3D6FE0;--gold-d:#2A55C4;--mut:#5B6577;--line:#E3E8F2;--card:#FFFFFF;--sh:0 6px 24px rgba(27,34,48,.07)}
+*{box-sizing:border-box;margin:0}
+html{scroll-behavior:smooth}
+body{background:var(--cream);color:var(--ink);font:400 17px/1.6 Inter,system-ui,sans-serif;-webkit-text-size-adjust:100%}
+img{display:block;max-width:100%;height:auto}
+a{color:inherit}
+.wrap{max-width:1040px;margin:0 auto;padding:0 22px}
+section{padding:64px 0;border-top:1px solid var(--line)}
+h1,h2,h3{font-family:Inter,system-ui,sans-serif;font-weight:700;line-height:1.12;letter-spacing:-.025em}
+h1{font-size:clamp(44px,12vw,84px);font-weight:800}
+h2{font-size:clamp(30px,7vw,46px);margin-bottom:22px}
+h3{font-size:22px;margin-bottom:8px}
+.dot{color:var(--gold)}
+.eyebrow{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--gold-d);font-weight:500;margin-bottom:14px}
+p{max-width:62ch}
+.mut{color:var(--mut)}
+header{padding:20px 0}
+header .wrap{display:flex;justify-content:space-between;align-items:center}
+.logo{display:inline-flex;align-items:center;gap:10px;font-size:28px;font-weight:800;text-decoration:none;letter-spacing:-.03em}
+header a.nav{font-size:14px;text-decoration:none;border-bottom:2px solid var(--gold);padding-bottom:2px}
+.hero{display:grid;gap:30px;padding:28px 0 56px;border:0}
+.hero .tag{font-size:22px;font-weight:500;color:var(--gold-d);margin:6px 0 20px}
+.hero p.lead{font-size:19px;margin-bottom:26px}
+.btn{display:inline-block;background:var(--gold);color:#fff;padding:14px 28px;border-radius:99px;text-decoration:none;font-size:15px;font-weight:500;box-shadow:0 6px 18px rgba(61,111,224,.3)}.btn:hover{background:var(--gold-d)}
+.frame{border-radius:26px;overflow:hidden;border:1px solid var(--line);background:#fff;box-shadow:var(--sh)}
+.hero .frame{max-width:360px}
+.grid{display:grid;gap:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:24px;padding:26px;box-shadow:var(--sh)}
+.card .n{font-size:34px;font-weight:800;color:var(--gold);line-height:1;margin-bottom:6px}
+.shots{display:grid;gap:22px;align-items:start}
+.shots figcaption{font-size:14px;color:var(--mut);margin-top:10px}
+.shots .phone{max-width:280px}
+.ph{background:var(--ink);color:#fff;border-radius:28px;padding:34px 26px}
+.ph h2{color:#fff}
+.ph .dot{color:#8FB0FF}.ph .eyebrow{color:#8FB0FF}
+.contact{display:grid;gap:14px;margin-top:10px}
+.contact div{border-bottom:1px solid var(--line);padding:14px 0}
+.note{font-size:14px;color:var(--mut);margin-top:18px}
+footer{padding:32px 0 48px;font-size:14px;color:var(--mut);border-top:1px solid var(--line)}
+@media(min-width:760px){
+ body{font-size:18px}
+ section{padding:96px 0}
+ .hero{grid-template-columns:1.2fr 1fr;align-items:center;gap:56px}
+ .hero .frame{max-width:none}
+ .grid.three{grid-template-columns:repeat(3,1fr)}
+ .grid.two{grid-template-columns:repeat(2,1fr)}
+ .shots{grid-template-columns:2.2fr 1fr}
+ .shots .wide{grid-column:1/-1;max-width:520px}
+ .ph{padding:56px}
+}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <a class="logo" href="#top"><img src="img/logo-mark.png" alt="" width="34" height="34">Bridge</a>
+  <a class="nav" href="#contacts">Контакты</a>
+</div></header>
+
+<main id="top">
+<div class="wrap hero">
+  <div>
+    <div class="eyebrow">Technopark EXPO</div>
+    <h1>Bridge</h1>
+    <div class="tag" lang="kk">Жест пен сөздің арасындағы көпір</div>
+    <p class="lead">Переводит казахский жестовый язык в текст, а речь — в жесты.</p>
+    <a class="btn" href="#how">Как это работает</a>
+  </div>
+  <div class="frame"><img src="img/hero.webp" width="640" height="819" alt="3D-персонаж Bridge, который показывает жесты"></div>
+</div>
+
+<section id="problem"><div class="wrap">
+  <div class="eyebrow">Проблема</div>
+  <h2>Глухие и слышащие часто не могут просто поговорить</h2>
+  <p>Большинство людей не знают жестового языка, а сурдопереводчик рядом бывает не всегда. Bridge помогает начать разговор прямо сейчас.</p>
+</div></section>
+
+<section id="how"><div class="wrap">
+  <div class="eyebrow">Как это работает</div>
+  <h2>Как это работает</h2>
+  <div class="grid two">
+    <div class="card"><div class="n">01</div><h3>Жесты → текст</h3>
+      <p class="mut">Камера распознаёт жесты и собирает из них фразу на казахском и русском.</p></div>
+    <div class="card"><div class="n">02</div><h3>Речь → жесты</h3>
+      <p class="mut">Скажите или напишите фразу — 3D-персонаж покажет её жестами.</p></div>
+  </div>
+</div></section>
+
+<section id="screens"><div class="wrap">
+  <div class="eyebrow">Скриншоты</div>
+  <h2>Так выглядит приложение</h2>
+  <div class="shots">
+    <figure><div class="frame"><img src="img/shot-speech.webp" width="1400" height="929" loading="lazy" alt="Вкладка «Речь → жесты»: персонаж показывает жест «Достар»"></div>
+      <figcaption>Речь → жесты</figcaption></figure>
+    <figure class="phone"><div class="frame"><img src="img/shot-speech-phone.webp" width="560" height="1149" loading="lazy" alt="Та же вкладка на телефоне"></div>
+      <figcaption>На телефоне</figcaption></figure>
+  </div>
+</div></section>
+
+<section id="privacy"><div class="wrap">
+  <div class="ph">
+    <div class="eyebrow">Приватность</div>
+    <h2>Видео не сохраняется<span class="dot">.</span></h2>
+    <p>Мы храним только точки рук и лица, а не изображение.</p>
+  </div>
+</div></section>
+
+<section id="contacts"><div class="wrap">
+  <div class="eyebrow">Контакты</div>
+  <h2>Команда Bridge</h2>
+  <p class="mut">Приходите на наш стенд или напишите нам.</p>
+  <div class="contact">
+    <div>Абиев Бауыржан · Telegram <a href="https://t.me/abievgali">@abievgali</a></div>
+  </div>
+</div></section>
+</main>
+
+<footer><div class="wrap">Bridge · <span lang="kk">Жест пен сөздің арасындағы көпір</span></div></footer>
+</body>
+</html>

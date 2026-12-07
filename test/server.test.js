@@ -28,6 +28,11 @@ test('static files and traversal', async () => {
   assert.match(r.headers.get('content-type'), /text\/html/);
   assert.equal(r.headers.get('x-frame-options'), 'DENY');
   assert.match(r.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+  for (const [p, re] of [['/brand/logo-mark.png', /^image\/png/], ['/fonts/inter-latin.woff2', /^font\/woff2/]]) {
+    const f = await s.call('GET', p);
+    assert.equal(f.status, 200);
+    assert.match(f.headers.get('content-type'), re);
+  }
   assert.equal((await s.call('GET', '/../server.js')).status, 404);
   assert.equal((await s.call('GET', '/%2e%2e/server.js')).status, 404);
   await s.close();

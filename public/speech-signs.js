@@ -7,7 +7,7 @@ const status = t => { $('ssStatus').textContent = t; };
 const addStatus = t => status($('ssStatus').textContent ? $('ssStatus').textContent + ' · ' + t : t); // keep «Нет в словаре»
 
 let avatar = null, avatarP = null, last = null, seq = 0;
-// Dynamic import: if three.js can't load, only the 3D part fails; text -> glosses and captions keep working.
+// Dynamic import: if three.js can't load, only the 3D part fails; text -> glosses and the caption keep working.
 const getAvatar = () => avatarP ??= import('./avatar.js').then(m => m.createAvatar($('ssStage'))).then(a => (avatar = a), e => {
   avatarP = null;
   throw new Error(String(e?.message || e).startsWith('Не удалось загрузить 3D') ? e.message : 'Не удалось загрузить 3D-персонажа: ' + (e?.message || e));
@@ -68,7 +68,9 @@ $('ssSpeed').oninput = () => { $('ssSpeedVal').textContent = $('ssSpeed').value;
 let sr = null, listening = false;
 function setMic(on) {
   listening = on;
-  $('ssMic').textContent = on ? '⏹ Стоп' : '🎤 Говорить';
+  $('ssMic').querySelector('.micTxt').textContent = on ? '⏹ Стоп' : 'Говорить';
+  $('ssMic').setAttribute('aria-label', on ? 'Остановить' : 'Говорить');
+  $('ssMic').setAttribute('aria-pressed', on);
   $('ssMic').classList.toggle('on', on);
 }
 const stopMic = () => { if (listening) { setMic(false); sr.stop(); } };
@@ -104,3 +106,8 @@ document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () =>
   reloadSigns().then(() => { if (!getSigns().length) status('Словарь пуст — сначала запишите жесты'); });
   getAvatar().catch(e => status(e.message));
 }));
+
+// mobile mode switch (desktop hides it; .write only matters under 600px)
+const setMode = m => { $('speechSigns').classList.toggle('write', m === 'write'); document.querySelectorAll('.ssMode button').forEach(b => b.setAttribute('aria-checked', b.dataset.mode === m)); try { localStorage.ssMode = m; } catch {} };
+document.querySelectorAll('.ssMode button').forEach(b => b.onclick = () => { setMode(b.dataset.mode); if (b.dataset.mode === 'write') stopMic(); });
+try { if (localStorage.ssMode === 'write') setMode('write'); } catch {}

@@ -12,7 +12,7 @@ import { loadDictionary, saveDictionary } from './dictsync.js';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
 const MAX_BODY = 5 * 1024 * 1024;
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8' };
+const TYPES = { '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8' };
 const MP_TYPES = { '.mjs': 'text/javascript', '.js': 'text/javascript', '.wasm': 'application/wasm', '.task': 'application/octet-stream' };
 const MP_CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/';
 const MP_MODELS = 'https://storage.googleapis.com/mediapipe-models/';
@@ -227,7 +227,7 @@ export function main() {
   const dictFile = path.join(ROOT, 'dictionary', 'signbridge-dictionary.json');
   const server = createServer({ db, sentence: makeSentence({}), glosses: makeGlossMapper({}), dictFile, cacheDir: path.join(ROOT, 'data', 'mediapipe') });
   server.on('error', (e) => {
-    console.error(e.code === 'EADDRINUSE' ? 'Порт 5173 занят — возможно, SignBridge уже запущен' : e.message);
+    console.error(e.code === 'EADDRINUSE' ? 'Порт 5173 занят — возможно, bridge уже запущен' : e.message);
     process.exit(1);
   });
   // Listen first: a second `npm start` must fail before it replaces the DB from the file.
@@ -239,7 +239,7 @@ export function main() {
       console.error(e.message);
       process.exit(1);
     }
-    console.log('SignBridge: http://localhost:5173');
+    console.log('bridge: http://localhost:5173');
   });
 }
 

@@ -1,9 +1,13 @@
 // three.js avatar player: replays 139-number sign frames on the rigged avatar.glb.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { framePose, solveTwoBone, palmBasis } from './avatar-pose.js';
+import { framePose, solveTwoBone, palmBasis, pushFront, limitWrist } from './avatar-pose.js';
 
 const FPS = 30, BLEND = 0.25, HOLD = 0.4, WORD = 1, SMOOTH = 0.5;
+const FINGER_LEN = 0.1, TIP_GAP = 0.01, MAX_LIFT = 0.1; // wrist->tip = hand bone + fingers (m); gap kept at the fingertips
+const RELAX_MAX = THREE.MathUtils.degToRad(12); // last-resort wrist overshoot when the hand would be inside the body
+const PROT_MAX = THREE.MathUtils.degToRad(25), ELEV_RATIO = 0.4, PROT_STEP = THREE.MathUtils.degToRad(2.5); // shoulder protraction / elevation range
+const WRIST_GAP = 0.05, ARM_GAP = 0.04; // m between the torso surface and wrist / arm centreline
 const MAX_BEND = THREE.MathUtils.degToRad(110);
 const FINGERS = [['thumb', 1], ['index', 5], ['middle', 9], ['ring', 13], ['pinky', 17]];
 const v3 = (a) => new THREE.Vector3(a[0], a[1], a[2]);
@@ -18,8 +22,8 @@ export async function createAvatar(container) {
   }
   const model = gltf.scene;
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x0f1720);
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.6));
+  scene.background = new THREE.Color(0xE9EFF8);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8791a3, 1.6));
   const key = new THREE.DirectionalLight(0xffffff, 1.8);
   key.position.set(1, 2, 3);
   scene.add(key, model);
@@ -63,6 +67,23 @@ export async function createAvatar(container) {
     n0.sub(y0.clone().multiplyScalar(n0.dot(y0))).normalize();
     S.rest0 = new THREE.Matrix4().makeBasis(y0.clone().cross(n0), y0, n0);
     S.side = s === 'R' ? -1 : 1; // character's right arm is at -X
+    {
+      // wrist axes in the forearm bone's frame at rest: finger axis, palm normal (flexion side), radial (index) side
+      const qf = S.fore.getWorldQuaternion(new THREE.Quaternion()).invert();
+      const ax = S.hand.userData.restDir.clone().applyQuaternion(S.hand.userData.restLocal);
+      const n = n0.clone().applyQuaternion(qf);
+      n.sub(ax.clone().multiplyScalar(n.dot(ax))).normalize();
+      const rad = rel(`index_1_${s}`).sub(rel(`pinky_1_${s}`)).applyQuaternion(qf);
+      rad.sub(ax.clone().multiplyScalar(rad.dot(ax))).sub(n.clone().multiplyScalar(rad.dot(n))).normalize();
+      S.hand.userData.wrist = { ax, n, rad };
+    }
+    // shoulder (clavicle) bone: protraction / elevation moves the arm's root toward targets beyond reach
+    S.shoulder = bone(`shoulder_${s}`);
+    S.shoulder.userData.restLocal = S.shoulder.quaternion.clone();
+    all.push(S.shoulder);
+    S.pivot = S.shoulder.getWorldPosition(new THREE.Vector3());
+    S.sh0 = S.upper.getWorldPosition(new THREE.Vector3());
+    S.prot = 0;
     sides[s] = S;
   }
   for (const b of [bone('spine'), bone('neck'), head]) b.userData.restLocal = b.quaternion.clone();
@@ -89,7 +110,7 @@ export async function createAvatar(container) {
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     camera.aspect = w / h;
-    const dist = Math.max(((top - bottom) / 2) / tanHalf, halfWidth / (tanHalf * camera.aspect)) * 1.1;
+    const dist = Math.max(((top - bottom) / 2) / tanHalf, halfWidth * (camera.aspect < 1 ? 0.55 : 1) / (tanHalf * camera.aspect)) * 1.1; // portrait: keep shoulders, let wide arm reach clip
     camera.position.set(0, mid, nose.z + dist);
     camera.lookAt(0, mid, 0);
     camera.updateProjectionMatrix();
@@ -119,23 +140,44 @@ export async function createAvatar(container) {
   };
   const worldDir = (b) => _v.copy(b.userData.restDir).applyQuaternion(b.getWorldQuaternion(_q)).clone();
 
-  const resetChain = (S) => { for (const b of [S.upper, S.fore, S.hand, ...S.fingers.flat().map(([fb]) => fb)]) b.quaternion.copy(b.userData.restLocal); };
+  const resetChain = (S) => { for (const b of [S.shoulder, S.upper, S.fore, S.hand, ...S.fingers.flat().map(([fb]) => fb)]) b.quaternion.copy(b.userData.restLocal); };
 
-  const poseSide = (S, hp) => {
-    if (!hp) { S.smooth = null; return resetChain(S); }
+  // shoulder rotation delta (world axes, parent has no pose): protract forward about Y, elevate about Z
+  const shoulderDelta = (S, p) => new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -S.side * p, S.side * ELEV_RATIO * p, 'YXZ'));
+  const shoulderAt = (S, p) => S.sh0.clone().sub(S.pivot).applyQuaternion(shoulderDelta(S, p)).add(S.pivot);
+
+  const poseSide = (S, hp, extra, tries = 0, relax = 0) => {
+    if (!hp) { S.smooth = null; S.prot = 0; return resetChain(S); }
     // exponential smoothing of wrist + points (reset after the hand was missing)
     const lerp = (a, b) => a.map((v, i) => v + SMOOTH * (b[i] - v));
-    S.smooth = S.smooth
+    if (extra === undefined) S.smooth = S.smooth
       ? { wrist: lerp(S.smooth.wrist, hp.wrist), points: S.smooth.points.map((p, i) => lerp(p, hp.points[i])) }
       : { wrist: hp.wrist.slice(), points: hp.points.map((p) => p.slice()) };
+    extra ||= 0;
     const { wrist, points } = S.smooth;
     // reset chain to rest so world positions are measured from the rest arm
     resetChain(S);
     S.upper.parent.updateMatrixWorld(true);
+    // MediaPipe depth is unreliable: keep the wrist in front of the chest, x/y unchanged
+    const target = v3(pushFront(nose.clone().add(v3(wrist).multiplyScalar(faceWidth)).toArray(), WRIST_GAP));
+    // the hand hangs off the wrist along the recorded finger direction: lift the wrist (z only) until palm and tips clear the body
+    const hd = v3(palmBasis(points).y);
+    let lift = 0;
+    for (const k of [0.1, 0.19]) { const q = target.clone().addScaledVector(hd, k).toArray(); lift = Math.max(lift, pushFront(q, TIP_GAP)[2] - q[2]); }
+    target.z += Math.min(lift + extra, MAX_LIFT);
+    const pole = [S.side * 0.6, -1, 0.3]; // down, outward, slightly forward (a back pole sinks the elbow into the jacket)
+    const keep = (p) => pushFront(p, ARM_GAP);
+    const solveAt = (p, dir) => solveTwoBone(shoulderAt(S, p).toArray(), target.toArray(), S.upper.userData.restLen, S.fore.userData.restLen, pole, keep, dir);
+    if (extra === undefined) { // smallest protraction that lets the arm reach the target (smoothed over frames)
+      let want = PROT_MAX;
+      for (let p = 0; p <= PROT_MAX; p += PROT_STEP) if (solveAt(p).short < 0.01) { want = p; break; }
+      S.prot += SMOOTH * (want - S.prot);
+    }
+    const pw0 = S.shoulder.parent.getWorldQuaternion(new THREE.Quaternion());
+    S.shoulder.quaternion.copy(pw0.clone().invert().multiply(shoulderDelta(S, S.prot)).multiply(pw0).multiply(S.shoulder.userData.restLocal));
+    S.shoulder.updateMatrixWorld(true);
     const shoulder = S.upper.getWorldPosition(new THREE.Vector3());
-    const target = nose.clone().add(v3(wrist).multiplyScalar(faceWidth));
-    const pole = [S.side * 0.6, -1, -0.3]; // down, outward, slightly back
-    const { elbow, reach } = solveTwoBone(shoulder.toArray(), target.toArray(), S.upper.userData.restLen, S.fore.userData.restLen, pole);
+    const { elbow, reach } = solveTwoBone(shoulder.toArray(), target.toArray(), S.upper.userData.restLen, S.fore.userData.restLen, pole, keep, hd.toArray());
     aim(S.upper, v3(elbow).sub(shoulder));
     aim(S.fore, v3(reach).sub(v3(elbow)));
     // hand orientation from the palm basis; the left hand's basis is mirrored
@@ -145,14 +187,63 @@ export async function createAvatar(container) {
     const delta = new THREE.Quaternion().setFromRotationMatrix(B.multiply(_m.copy(S.rest0).transpose()));
     const pw = S.hand.parent.getWorldQuaternion(new THREE.Quaternion());
     S.hand.quaternion.copy(pw.invert().multiply(delta.multiply(S.hand.userData.restWorld)));
+    // Share the hand's twist about the forearm axis with the forearm (half each): a full 180 deg turn of the hand alone
+    // would pinch the skin blended over the wrist (linear-blend candy wrapper).
+    {
+      const ax = S.fore.userData.restDir, r = S.hand.quaternion.clone().multiply(S.hand.userData.restLocal.clone().invert());
+      const d = r.x * ax.x + r.y * ax.y + r.z * ax.z;
+      const tw = new THREE.Quaternion(ax.x * d, ax.y * d, ax.z * d, r.w);
+      if (tw.length() > 1e-6) {
+        const half = new THREE.Quaternion().slerpQuaternions(new THREE.Quaternion(), tw.normalize(), 0.5);
+        S.fore.quaternion.multiply(half);
+        S.hand.quaternion.premultiply(half.clone().invert());
+        S.fore.updateMatrixWorld(true);
+      }
+    }
+    // Human wrist range: limit flexion / extension / deviation of the hand against the (twisted) forearm frame.
     S.hand.updateMatrixWorld(true);
+    const handBefore = S.hand.getWorldQuaternion(new THREE.Quaternion());
+    {
+      const { ax, n, rad } = S.hand.userData.wrist;
+      const t0 = ax.clone().applyQuaternion(S.hand.quaternion.clone().multiply(S.hand.userData.restLocal.clone().invert()));
+      let t = t0.clone();
+      // a finger tip that would dig into the chest/face swings out along the surface first (then the wrist limits apply)
+      const qf = S.fore.getWorldQuaternion(new THREE.Quaternion()), wp = S.hand.getWorldPosition(new THREE.Vector3());
+      const L = S.hand.userData.restLen + FINGER_LEN, tipW = wp.clone().add(t.clone().applyQuaternion(qf).multiplyScalar(L));
+      const pt = pushFront(tipW.toArray(), TIP_GAP);
+      if (pt[2] !== tipW.z) t = v3(pt).sub(wp).normalize().applyQuaternion(qf.invert());
+      const [fl, dv] = limitWrist(Math.atan2(t.dot(n), t.dot(ax)), Math.atan2(t.dot(rad), t.dot(ax)));
+      const t2 = ax.clone().add(n.clone().multiplyScalar(Math.tan(fl))).add(rad.clone().multiplyScalar(Math.tan(dv))).normalize();
+      // last resort: a hand still inside the body leaves the wrist limit (turned out along the surface) instead of staying inside
+      if (relax > 0) {
+        t2.multiplyScalar(1 - relax).addScaledVector(t, relax).normalize();
+        const ex = RELAX_MAX * relax; // never more than RELAX_MAX beyond the human range, and never bent past 90 deg
+        const [f2, d2] = [Math.atan2(t2.dot(n), t2.dot(ax)), Math.atan2(t2.dot(rad), t2.dot(ax))];
+        const lim = limitWrist(f2, d2), cl = (v, l) => Math.min(l + ex, Math.max(l - ex, v));
+        const m = THREE.MathUtils.degToRad(85), [fr, dr] = [cl(f2, lim[0]), cl(d2, lim[1])].map((v) => Math.min(m, Math.max(-m, v)));
+        t2.copy(ax).addScaledVector(n, Math.tan(fr)).addScaledVector(rad, Math.tan(dr)).normalize();
+      }
+      if (t2.distanceToSquared(t0) > 1e-12) S.hand.quaternion.premultiply(new THREE.Quaternion().setFromUnitVectors(t0, t2));
+    }
+    S.hand.updateMatrixWorld(true);
+    // fingers keep their shape relative to the hand: the recorded segments turn with the limited hand
+    const corr = S.hand.getWorldQuaternion(new THREE.Quaternion()).multiply(handBefore.invert());
     // fingers: pose points are already in avatar world axes; aim each bone along its segment
     for (const chain of S.fingers) {
       let parentDir = worldDir(S.hand);
       for (const [fb, a] of chain) {
-        aim(fb, v3(points[a + 1]).sub(v3(points[a])), parentDir);
+        aim(fb, v3(points[a + 1]).sub(v3(points[a])).applyQuaternion(corr), parentDir);
         parentDir = worldDir(fb);
       }
+    }
+    // the limited hand can still dig into the body: measure palm and middle fingertip, lift the wrist by the depth and pose again
+    if (tries < 4) {
+      let need = 0;
+      for (const b of [S.fingers[2][0][0], S.fingers[2][2][0]]) {
+        const q = b.getWorldPosition(new THREE.Vector3()).toArray();
+        need = Math.max(need, pushFront(q, TIP_GAP)[2] - q[2]);
+      }
+      if (need > 0.003) return poseSide(S, hp, (extra || 0) + need, tries + 1, Math.min(1, Math.max(0, (need - 0.005) / 0.03)));
     }
   };
   for (const S of Object.values(sides)) S.hand.userData.restWorld = S.hand.getWorldQuaternion(new THREE.Quaternion());
@@ -183,6 +274,7 @@ export async function createAvatar(container) {
   });
 
   const avatar = {
+    model, // TMPDIAG
     applyFrame(frame) {
       setPose(frame || null);
       requestRender();
