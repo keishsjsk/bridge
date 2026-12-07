@@ -274,7 +274,6 @@ export async function createAvatar(container) {
   });
 
   const avatar = {
-    model, // TMPDIAG
     applyFrame(frame) {
       setPose(frame || null);
       requestRender();
