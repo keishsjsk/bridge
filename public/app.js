@@ -73,9 +73,11 @@ const showKz = () => $('speakKk').classList.toggle('hidden', !window.speechSynth
 if (window.speechSynthesis) { showKz(); speechSynthesis.addEventListener('voiceschanged', showKz); }
 
 // ---------- MediaPipe ----------
-let HandLandmarker, DrawingUtils, hand = null, face = null, drawer;
+let HandLandmarker, DrawingUtils, hand = null, face = null, pose = null, drawer;
 const video = $('video'), overlay = $('overlay'), ctx = overlay.getContext('2d');
-export const getLandmarkers = () => (hand && face ? { hand, face } : null);
+export const getLandmarkers = () => (hand && face ? { hand, face, pose } : null);
+// Torso + whole arm (pose landmarks 11-16 shoulders/elbows/wrists, 23/24 hips). Only looked up when a hand is in frame (saves time).
+export const detectPose = (landmarker, source, t, hands) => (landmarker && hands.length ? landmarker.detectForVideo(source, t).landmarks[0] ?? null : landmarker ? null : undefined);
 
 (async () => {
   try {
@@ -88,6 +90,7 @@ export const getLandmarkers = () => (hand && face ? { hand, face } : null);
     };
     hand = await make(HandLandmarker, '/mp/hand_landmarker.task', { numHands: 2 });
     face = await make(mp.FaceLandmarker, '/mp/face_landmarker.task', { numFaces: 1 });
+    try { pose = await make(mp.PoseLandmarker, '/mp/pose_landmarker.task', { numPoses: 1 }); } catch (e) { console.warn('pose model unavailable, recognising hands + face only', e); }
     drawer = new DrawingUtils(ctx);
     $('camStatus').textContent = 'Модель готова';
   } catch (e) {
@@ -100,11 +103,16 @@ export const toHands = res => {
   return res.landmarks.map((lm, i) => ({ lm, side: hd[i]?.[0]?.categoryName || 'Right' }));
 };
 
-export function drawSkeleton(c, hands, faceLm) {
+const ARM_LINKS = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24]].map(([start, end]) => ({ start, end }));
+export function drawSkeleton(c, hands, faceLm, poseLm) {
   if (!drawer || drawer.ctx !== c) { drawer = new DrawingUtils(c); drawer.ctx = c; }
   for (const { lm } of hands) {
     drawer.drawConnectors(lm, HandLandmarker.HAND_CONNECTIONS, { color: '#2f8fef', lineWidth: 4 });
     drawer.drawLandmarks(lm, { color: '#ffffff', radius: 3 });
+  }
+  if (poseLm) {
+    drawer.drawConnectors(poseLm, ARM_LINKS, { color: '#7fc4a8', lineWidth: 3 });
+    drawer.drawLandmarks([11, 12, 13, 14, 15, 16, 23, 24].map(i => poseLm[i]), { color: '#ffffff', radius: 3 });
   }
   if (faceLm) drawer.drawLandmarks(Object.values(FACE).map(i => faceLm[i]), { color: '#f2b84b', radius: 4 });
 }
@@ -142,9 +150,10 @@ function loop() {
       const faceLm = face.detectForVideo(video, t).faceLandmarks[0] || null;
       if (overlay.width !== video.videoWidth) { overlay.width = video.videoWidth; overlay.height = video.videoHeight; }
       ctx.clearRect(0, 0, overlay.width, overlay.height);
-      drawSkeleton(ctx, hands, faceLm);
-      onSigns(hands, faceLm);
-      for (const fn of listeners) fn(hands, faceLm);
+      const poseLm = detectPose(pose, video, t, hands);
+      drawSkeleton(ctx, hands, faceLm, poseLm);
+      onSigns(hands, faceLm, poseLm);
+      for (const fn of listeners) fn(hands, faceLm, poseLm);
     }
   } catch (e) { console.error(e); }
   requestAnimationFrame(loop);
@@ -152,8 +161,8 @@ function loop() {
 
 // ---------- recognition ----------
 let seg = new Segmenter();
-function onSigns(hands, faceLm) {
-  const segment = seg.push(hands.length ? frameFeatures(hands, faceLm, video.videoWidth / video.videoHeight) : null);
+function onSigns(hands, faceLm, poseLm) {
+  const segment = seg.push(hands.length ? frameFeatures(hands, faceLm, video.videoWidth / video.videoHeight, poseLm) : null);
   if (segment) {
     const r = classify(segment, signs);
     if (!r) $('dist').textContent = 'Сначала запишите жесты во вкладке «Словарь»';

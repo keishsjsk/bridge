@@ -124,3 +124,8 @@ test('a session that later ticks the team box is excluded entirely', () => {
   db.addEvent({ sessionId: 'P', type: 'session_start' });
   assert.deepEqual(db.stats().totals, { sessions: 1, active: 0, signs: 0, sentences: 0, captions: 0 });
 });
+
+test('isValidFrames accepts a list of allowed lengths', () => {
+  assert.equal(isValidFrames(F, [3, 2]), true);
+  assert.equal(isValidFrames(F, [3, 4]), false);
+});

@@ -1,4 +1,4 @@
-import { api, logEvent, onFrame, reloadSigns, getLandmarkers, setBusy, toHands, drawSkeleton } from './app.js';
+import { api, logEvent, onFrame, reloadSigns, getLandmarkers, setBusy, toHands, drawSkeleton, detectPose } from './app.js';
 import { frameFeatures } from './recognize.js';
 const $ = id => document.getElementById(id);
 const MIN = 5, MAX = 120;
@@ -60,7 +60,7 @@ const NOFACE = 'Лицо не видно в кадре — запишите ещ
 const faceCheck = (kept, noFace) => (kept + noFace >= MIN && noFace * 2 > kept + noFace ? NOFACE : kept < MIN ? 'Рука не попала в кадр' : null);
 let recording = null, noFace = 0, idle = 0, waited = 0, countdown = null;
 $('dCam').onclick = () => $('camBtn').click();
-onFrame((hands, face) => {
+onFrame((hands, face, poseLm) => {
   const main = $('video'), pv = $('dPreview');
   if (pv.srcObject !== main.srcObject) { pv.srcObject = main.srcObject; pv.play().catch(() => {}); pv.className = main.className; }
   $('dHint').classList.toggle('hidden', !!main.srcObject);
@@ -68,9 +68,9 @@ onFrame((hands, face) => {
   if (ov.width !== main.videoWidth) { ov.width = main.videoWidth; ov.height = main.videoHeight; }
   ov.className = main.className;
   g.clearRect(0, 0, ov.width, ov.height);
-  drawSkeleton(g, hands, face);
+  drawSkeleton(g, hands, face, poseLm);
   if (recording) {
-    if (hands.length) { idle = 0; if (face) recording.push(frameFeatures(hands, face, main.videoWidth / main.videoHeight)); else noFace++; }
+    if (hands.length) { idle = 0; if (face) recording.push(frameFeatures(hands, face, main.videoWidth / main.videoHeight, poseLm)); else noFace++; }
     // Hands lowered after the sign (~0.5 s), the 4 s cap, or ~10 s with no hands at all ends the take.
     else if ((recording.length + noFace >= MIN && ++idle >= 15) || ++waited >= 300) return stopRec();
     if (recording.length >= MAX) stopRec();
@@ -119,7 +119,7 @@ async function framesFromVideo(file) {
       const hands = toHands(lm.hand.detectForVideo(v, ts));
       if (!hands.length) continue;
       const fl = lm.face.detectForVideo(v, ts).faceLandmarks[0];
-      if (fl) all.push(frameFeatures(hands, fl, v.videoWidth / v.videoHeight)); else skipped++;
+      if (fl) all.push(frameFeatures(hands, fl, v.videoWidth / v.videoHeight, detectPose(lm.pose, v, ts, hands))); else skipped++;
     }
     const bad = faceCheck(all.length, skipped);
     if (bad) throw new Error(bad);
