@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, isValidFrames } from './db.js';
-import { FRAME_LEN } from './public/recognize.js';
+import { FRAME_LEN, FULL_LEN } from './public/recognize.js';
+const FRAME_LENS = [FRAME_LEN, FULL_LEN]; // base frame, or base + pose block
 import { makeSentence } from './sentence.js';
 import { makeGlossMapper } from './glosses.js';
 import { loadDictionary, saveDictionary } from './dictsync.js';
@@ -21,6 +22,7 @@ const mpUpstream = (name) => {
   if (name === 'vision_bundle.mjs') return MP_CDN + name;
   if (/^wasm\/\w[\w.-]*$/.test(name) && !name.includes('..')) return MP_CDN + name;
   if (name === 'hand_landmarker.task') return MP_MODELS + 'hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+  if (name === 'pose_landmarker.task') return MP_MODELS + 'pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task';
   if (name === 'face_landmarker.task') return MP_MODELS + 'face_landmarker/face_landmarker/float16/1/face_landmarker.task';
   if (name.startsWith('three/') && THREE_FILES.has(name.slice(6))) return THREE_CDN + name.slice(6);
   return null;
@@ -146,7 +148,7 @@ export function createServer({ db, sentence, glosses, cacheDir, dictFile, fetchI
     }
     if (is('POST', /^\/api\/signs\/(\d+)\/samples$/)) {
       const b = await readJson(req);
-      if (!b || !isValidFrames(b.frames, FRAME_LEN) || !['camera', 'video'].includes(b.source)) throw new HttpError(400, 'invalid frames or source');
+      if (!b || !isValidFrames(b.frames, FRAME_LENS) || !['camera', 'video'].includes(b.source)) throw new HttpError(400, 'invalid frames or source');
       let out;
       try { out = db.addSample(Number(p[1]), b); } catch (e) {
         if (/FOREIGN KEY/.test(e.message)) throw new HttpError(404, 'sign not found');
@@ -171,7 +173,7 @@ export function createServer({ db, sentence, glosses, cacheDir, dictFile, fetchI
     if (is('GET', /^\/api\/export$/)) return send(200, db.exportAll(), { 'Content-Disposition': 'attachment; filename=signbridge-dictionary.json' });
     if (is('POST', /^\/api\/import$/)) {
       let out;
-      try { out = db.importAll(await readJson(req), FRAME_LEN); } catch (e) {
+      try { out = db.importAll(await readJson(req), FRAME_LENS); } catch (e) {
         if (e instanceof HttpError) throw e;
         throw new HttpError(400, e.message);
       }
@@ -233,7 +235,7 @@ export function main() {
   // Listen first: a second `npm start` must fail before it replaces the DB from the file.
   server.listen(5173, '127.0.0.1', () => {
     try {
-      const n = loadDictionary(db, dictFile, FRAME_LEN);
+      const n = loadDictionary(db, dictFile, FRAME_LENS);
       if (n) console.log(`Словарь загружен: ${n.signs} жестов, ${n.samples} записей`);
     } catch (e) {
       console.error(e.message);

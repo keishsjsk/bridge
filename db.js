@@ -2,8 +2,8 @@ import { DatabaseSync } from 'node:sqlite';
 
 export function isValidFrames(frames, frameLen) {
   if (!Array.isArray(frames) || frames.length < 5 || frames.length > 120) return false;
-  const len = frameLen ?? frames[0]?.length;
-  if (!(len > 0)) return false;
+  const ok = [].concat(frameLen ?? frames[0]?.length), len = frames[0]?.length; // frameLen: one length or a list of allowed ones
+  if (!(len > 0) || !ok.includes(len)) return false;
   return frames.every((f) => Array.isArray(f) && f.length === len && f.every((v) => typeof v === 'number' && Number.isFinite(v)));
 }
 

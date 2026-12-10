@@ -115,3 +115,19 @@ test('same physical hand at 9:16 and 4:3 gives the same features when aspect is 
   assert.deepEqual(frameFeatures([hand()], face(), NaN), frameFeatures([hand()], face(), 1));
   assert.deepEqual(frameFeatures([hand()], face(), 0), frameFeatures([hand()], face(), 1));
 });
+
+import { poseFeatures, FULL_LEN, POSE_LEN } from '../public/recognize.js';
+test('pose block: shoulder-relative, flag 0 without shoulders, old frames still classify', () => {
+  const lm = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 1 }));
+  lm[11] = { x: 0.6, y: 0.5, z: 0, visibility: 1 }; lm[12] = { x: 0.4, y: 0.5, z: 0, visibility: 1 }; lm[13] = { x: 0.6, y: 0.7, z: 0, visibility: 1 };
+  const f = poseFeatures(lm);
+  assert.equal(f.length, POSE_LEN);
+  assert.equal(f[0], 1);
+  assert.ok(Math.abs(f[1 + 6 + 1] - 1) < 1e-9); // left elbow: 0.2 below the midpoint = 1 shoulder width (shoulders 0.2 apart)
+  assert.equal(poseFeatures(null)[0], 0);
+  assert.equal(frameFeatures([], null, 1, lm).length, FULL_LEN);
+  assert.equal(frameFeatures([], null, 1).length, FRAME_LEN);
+  const old = { gloss: 'a', samples: [{ frames: Array.from({ length: 6 }, () => new Array(FRAME_LEN).fill(0.3)) }] };
+  const live = Array.from({ length: 6 }, () => new Array(FULL_LEN).fill(0.3));
+  assert.equal(classify(live, [old]).gloss, 'a');
+});
