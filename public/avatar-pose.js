@@ -30,20 +30,29 @@ export function framePose(frame) {
   // The recordings label hands unreliably: in every two-hand sign the "right" slot sits on the image-right of the "left" one, and a lone
   // "right" hand can sit well across the midline (hand chirality shows the slots are swapped, not the arms crossed). Assign by x instead.
   if (hasFace && (R && L ? R.wrist[0] > L.wrist[0] : R && R.wrist[0] > 0.3)) [R, L] = [L, R];
+  // Recorded elbow side from the pose block (shoulders 0,1, elbows 2,3, wrists 4,5; shoulder widths, shoulder midpoint origin).
+  // Each hand takes the arm whose wrist x is closest (face widths ~ 0.45 shoulder widths), so crossed arms stay matched.
+  if (frame.length > FRAME_LEN && frame[FRAME_LEN] === 1) {
+    const P = (i) => { const v = frame.slice(FRAME_LEN + 1 + 3 * i, FRAME_LEN + 4 + 3 * i); return v.some((x) => x !== 0) ? flip(v[0], v[1], v[2]) : null; };
+    const arm = (k) => ({ sh: P(k), el: P(2 + k), wr: P(4 + k) });
+    const A = arm(0), B = arm(1), d = (c, h) => (h && c.wr ? Math.abs(c.wr[0] - 0.45 * h.wrist[0]) : 0);
+    const [cR, cL] = d(A, R) + d(B, L) <= d(B, R) + d(A, L) ? [A, B] : [B, A];
+    for (const [h, c] of [[R, cR], [L, cL]]) if (h && c.sh && c.el) { const v = sub(c.el, c.sh); h.pole = [v[0], v[1], v[2] * 0.5]; } // depth is the noisy axis
+  }
   return { R, L };
 }
 
-// Torso (jacket + trousers lofts of tools/blender/build_avatar.py, avatar space, y up, centre z = 0): [y, half-width, half-depth].
-const TORSO = [[0.79, 0.060, 0.040], [0.80, 0.095, 0.062], [0.82, 0.124, 0.080], [0.86, 0.138, 0.086], [0.925, 0.152, 0.094], [0.95, 0.146, 0.090],
-  [1.01, 0.136, 0.086], [1.10, 0.142, 0.090], [1.19, 0.162, 0.094], [1.25, 0.186, 0.094], [1.285, 0.172, 0.088], [1.31, 0.122, 0.072],
-  [1.338, 0.085, 0.064], [1.346, 0.076, 0.060]];
+// Torso keep-out (outer surface of tools/blender/build_taila.py's model: capelet, jacket, skirt; arms and long hair excluded),
+// avatar space, y up, centre z = 0: [y, half-width, front depth]. Measured by that script (TORSO line of its output).
+const TORSO = [[0.800, 0.280, 0.181], [0.860, 0.247, 0.157], [0.920, 0.168, 0.155], [0.980, 0.175, 0.152], [1.040, 0.144, 0.133], [1.100, 0.104, 0.069], [1.150, 0.142, 0.119], [1.200, 0.102, 0.114], [1.240, 0.078, 0.094], [1.270, 0.056, 0.071], [1.290, 0.067, 0.040], [1.305, 0.071, 0.021], [1.320, 0.071, 0.027], [1.335, 0.067, 0.047]];
 export function torsoRadii(y) {
   if (!(y >= TORSO[0][0] && y <= TORSO[TORSO.length - 1][0])) return null; // above the collar is head/neck: camera depth is trusted
   const i = TORSO.findIndex((r, k) => k < TORSO.length - 1 && y <= TORSO[k + 1][0]), a = TORSO[i], b = TORSO[i + 1], t = (y - a[0]) / (b[0] - a[0]);
   return [a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 }
-// Head ellipsoid (HEAD_C / HEAD_R of build_avatar.py, avatar space): centre height, half-width / half-height / half-depth.
-const HEAD = { cy: 1.52, rx: 0.125, ry: 0.14, rz: 0.115 };
+// Head ellipsoid (face + front/side hair volume of build_taila.py's model, avatar space; the long back hair is not included):
+// centre height, half-width / half-height / front depth.
+const HEAD = { cy: 1.453, rx: 0.127, ry: 0.148, rz: 0.098 };
 // Push a point in front of the torso ellipse and the head ellipsoid (grown by `margin`, head by 0.6 x margin so a hand
 // may still touch the chin/cheek) along z only; x/y (what the camera measures) stay.
 // Continuous: the push fades to 0 at the surface. Points behind the centre plane are pushed to the front too.
@@ -74,6 +83,20 @@ export function limitWrist(flex, dev) {
   return [softClamp(flex, -WRIST.ext * DEG, WRIST.flex * DEG, k), softClamp(dev, -WRIST.ulnar * DEG, WRIST.radial * DEG, k * 0.6)];
 }
 
+// Finger joint limits (degrees) per segment (MCP, PIP, DIP): flex > 0 toward the palm; side > 0 toward the radial (index)
+// side of the hand, for the thumb = abduction away from the palm. A side range of [0, 0] is a pure hinge (hard 0).
+const F4 = [{ flex: [-20, 90], side: [-15, 15] }, { flex: [0, 100], side: [0, 0] }, { flex: [-5, 80], side: [0, 0] }];
+export const FINGER_LIMITS = {
+  thumb: [{ flex: [-10, 45], side: [0, 50] }, { flex: [0, 55], side: [0, 0] }, { flex: [-10, 80], side: [0, 0] }],
+  index: F4, middle: F4, ring: F4, pinky: F4,
+};
+// flex / side in radians -> limited pair; lim = one FINGER_LIMITS entry
+export function limitJoint(flex, side, lim) {
+  const k = 8 * DEG, f = (a, [lo, hi]) => (lo === hi ? lo * DEG : softClamp(a, lo * DEG, hi * DEG, Math.min(k, (hi - lo) * DEG / 4)));
+  return [f(flex, lim.flex), f(side, lim.side)];
+}
+
+export const ELBOW_MAX_FLEX = 145; // degrees; elbow interior angle never below 180 - this
 // Elbow for a two-bone chain; target beyond reach (or inside min reach) is clamped along the line.
 // keepOut(point) -> point (optional): wrist, elbow and both segment middles must stay outside the torso. The elbow
 // swings around the shoulder->wrist axis; if that is not enough (arm stretched across the chest) the wrist is pulled
@@ -83,7 +106,7 @@ export function limitWrist(flex, dev) {
 export function solveTwoBone(shoulder, target, upperLen, foreLen, pole, keepOut, handDir) {
   const d = sub(target, shoulder);
   const dir = unit(d) || [0, -1, 0];
-  const maxD = upperLen + foreLen, minD = Math.abs(upperLen - foreLen) + 1e-9, D = clamp(len(d), minD, maxD);
+  const maxD = upperLen + foreLen, minD = Math.sqrt(upperLen ** 2 + foreLen ** 2 - 2 * upperLen * foreLen * Math.cos((180 - ELBOW_MAX_FLEX) * DEG)) + 1e-9, D = clamp(len(d), minD, maxD);
   const solve = (wrist) => {
     const w = sub(wrist, shoulder), wd = unit(w) || dir, dist = clamp(len(w), minD, maxD);
     const reach = add(shoulder, mul(wd, dist));

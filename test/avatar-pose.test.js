@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FRAME_LEN, frameFeatures } from '../public/recognize.js';
 import { FACE } from '../public/recognize.js';
-import { framePose, solveTwoBone, palmBasis, medoidSample, DEFAULT_WRIST, pushFront, torsoRadii, limitWrist, softClamp } from '../public/avatar-pose.js';
+import { framePose, solveTwoBone, palmBasis, medoidSample, DEFAULT_WRIST, pushFront, torsoRadii, limitWrist, softClamp, limitJoint, FINGER_LIMITS, ELBOW_MAX_FLEX } from '../public/avatar-pose.js';
 
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, `${a} != ${b}`);
 const nearV = (a, b) => a.forEach((v, i) => near(v, b[i]));
@@ -46,6 +46,25 @@ test('solveTwoBone reach and bone lengths', () => {
   r = solveTwoBone(s, [0, 0, 0], 2, 1.5, [0, 0, 1]);
   assert.ok(r.elbow.every(Number.isFinite));
   near(dist(r.elbow, s), 2);
+});
+test('solveTwoBone never folds the elbow past ELBOW_MAX_FLEX', () => {
+  const r = solveTwoBone([0, 0, 0], [0, 0, 0], 0.3, 0.25, [0, 0, 1]);
+  const a = (p, q) => p.map((v, i) => v - q[i]), n = (v) => Math.hypot(...v);
+  const u = a([0, 0, 0], r.elbow), f = a(r.reach, r.elbow);
+  const ang = Math.acos((u[0] * f[0] + u[1] * f[1] + u[2] * f[2]) / (n(u) * n(f))) * 180 / Math.PI;
+  assert.ok(ang >= 180 - ELBOW_MAX_FLEX - 0.5, `interior angle ${ang}`);
+  assert.ok(Math.abs(ang - (180 - ELBOW_MAX_FLEX)) < 0.5);
+});
+test('limitJoint: in range unchanged, beyond range clamped, hinge side is exactly 0', () => {
+  const d = Math.PI / 180, lim = FINGER_LIMITS.index[0];
+  const [f, s] = limitJoint(30 * d, 2 * d, lim);
+  near(f, 30 * d); near(s, 2 * d);
+  const [f2, s2] = limitJoint(170 * d, -80 * d, lim);
+  assert.ok(f2 <= 90 * d && f2 > 80 * d && s2 >= -15 * d && s2 < -10 * d);
+  assert.ok(limitJoint(-90 * d, 0, lim)[0] >= -20 * d);
+  for (const a of [-60, -3, 0, 4, 45, 170]) assert.equal(limitJoint(30 * d, a * d, FINGER_LIMITS.index[1])[1], 0);
+  assert.equal(limitJoint(0, 10 * d, FINGER_LIMITS.thumb[2])[1], 0);
+  assert.ok(limitJoint(0, -30 * d, FINGER_LIMITS.thumb[0])[1] >= 0);
 });
 test('solveTwoBone elbow bends toward pole', () => {
   assert.ok(solveTwoBone([0, 0, 0], [2, 0, 0], 1.5, 1.5, [0, 0, 1]).elbow[2] > 0);
@@ -133,4 +152,16 @@ test('limitWrist: hyperextension is clamped to the limit, in-range angles are un
   assert.ok(f3 <= 75 * d && d3 <= 20 * d);
   assert.ok(limitWrist(-60 * d, 0)[0] < limitWrist(-56 * d, 0)[0] + 1e-12); // never beyond the limit and monotone
   near(softClamp(0.1, -1, 1, 0.2), 0.1);
+});
+
+test('pose block gives the hand its recorded elbow direction (crossed arms stay matched)', () => {
+  const f = frame(-1, 0, 0).concat(new Array(25).fill(0));
+  f[FRAME_LEN] = 1;
+  const set = (i, x, y) => { f[FRAME_LEN + 1 + 3 * i] = x; f[FRAME_LEN + 2 + 3 * i] = y; };
+  set(0, 0.5, 0); set(2, 0.5, 1); set(4, 0.45, 0.4); // arm A: image-right shoulder, wrist near +0.45
+  set(1, -0.5, 0); set(3, -0.5, 1); set(5, -0.45, 0.4); // arm B: wrist near -0.45 -> this is the hand at x = -1
+  const p = framePose(f);
+  assert.deepEqual(p.R.pole, [0, -1, 0]);
+  assert.equal(p.L, null);
+  assert.equal(framePose(frame(-1, 0, 0)).R.pole, undefined);
 });
