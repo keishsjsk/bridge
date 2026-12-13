@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FRAME_LEN, frameFeatures } from '../public/recognize.js';
 import { FACE } from '../public/recognize.js';
-import { framePose, solveTwoBone, palmBasis, medoidSample, DEFAULT_WRIST, pushFront, torsoRadii, limitWrist, softClamp, limitJoint, FINGER_LIMITS, ELBOW_MAX_FLEX } from '../public/avatar-pose.js';
+import { framePose, loneLeft, solveTwoBone, palmBasis, medoidSample, DEFAULT_WRIST, pushFront, torsoRadii, limitWrist, softClamp, limitJoint, FINGER_LIMITS, ELBOW_MAX_FLEX } from '../public/avatar-pose.js';
 
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, `${a} != ${b}`);
 const nearV = (a, b) => a.forEach((v, i) => near(v, b[i]));
@@ -27,6 +27,14 @@ test('hands are assigned to the arm on their own side', () => {
   const lone = framePose(frame(1.2, 0, 0)); // lone hand far on the image-right goes to the left arm
   assert.equal(lone.R, null); assert.ok(lone.L);
   assert.ok(framePose(frame(-1.2, 0, 0)).R);
+});
+test('a lone hand keeps one arm for the whole clip', () => {
+  const xs = [0.1, 0.5, 0.2, 0.6, 0.25, 0.45], clip = xs.map((x) => frame(x, 0, 0)); // wanders across the 0.3 line
+  const lone = loneLeft(clip);
+  assert.equal(new Set(clip.map((f) => (framePose(f, lone).R ? 'R' : 'L'))).size, 1);
+  assert.equal(loneLeft([frame(-1.2, 0, 0)]), false);
+  assert.equal(loneLeft([frame(1.2, 0, 0)]), true);
+  assert.equal(loneLeft([new Array(FRAME_LEN).fill(0)]), undefined);
 });
 test('y flips up, z clamps, face flag 0 gives default wrist', () => {
   assert.equal(framePose(frame(0.2, 1, 0)).R.wrist[1], -1);
@@ -91,6 +99,8 @@ test('medoidSample', () => {
   assert.ok([a, b].includes(medoidSample([a, b, c])));
   assert.equal(medoidSample([a]), a);
   assert.equal(medoidSample([]), null);
+  const short = { frames: a.frames.slice(0, 2) };
+  assert.equal(medoidSample([short, a]), a); // two samples tie: the longer one wins
 });
 
 test('frameFeatures -> framePose round trip (layout guard)', () => {
@@ -164,4 +174,21 @@ test('pose block gives the hand its recorded elbow direction (crossed arms stay 
   assert.deepEqual(p.R.pole, [0, -1, 0]);
   assert.equal(p.L, null);
   assert.equal(framePose(frame(-1, 0, 0)).R.pole, undefined);
+});
+
+test('solveTwoBone: prevElbow moves the elbow part way and keeps bone lengths', () => {
+  const sh = [0, 0, 0], tg = [0.1, -0.3, 0.1], pole = [0, -1, 0];
+  const free = solveTwoBone(sh, tg, 0.24, 0.2, pole).elbow;
+  const prev = [0.2, -0.1, 0];
+  const { elbow, reach } = solveTwoBone(sh, tg, 0.24, 0.2, pole, null, null, prev);
+  near(dist(elbow, sh), 0.24, 1e-6); near(dist(elbow, reach), 0.2, 1e-6);
+  assert.ok(dist(elbow, prev) < dist(free, prev));
+});
+
+test('solveTwoBone: a hand against the chest at shoulder height keeps the elbow low (wrist moves forward)', () => {
+  const sh = [-0.075, 1.282, -0.03], keep = (p) => pushFront(p, 0.04);
+  const { elbow, reach } = solveTwoBone(sh, [-0.127, 1.24, 0.051], 0.241, 0.187, [-0.6, -1, 0.3], keep);
+  assert.ok(elbow[1] < sh[1] - 0.1, `elbow y ${elbow[1]}`); // below the shoulder, not swung up across the chest
+  assert.ok(elbow[0] < -0.1, `elbow x ${elbow[0]}`);
+  near(dist(elbow, sh), 0.241, 1e-6); near(dist(elbow, reach), 0.187, 1e-6);
 });

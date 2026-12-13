@@ -1,4 +1,4 @@
-import { api, logEvent, onFrame, reloadSigns, getLandmarkers, setBusy, toHands, drawSkeleton, detectPose } from './app.js';
+import { api, logEvent, onFrame, reloadSigns, getSigns, visionReady, detect, setBusy, drawSkeleton } from './app.js';
 import { frameFeatures } from './recognize.js';
 const $ = id => document.getElementById(id);
 const MIN = 5, MAX = 120;
@@ -7,8 +7,9 @@ const el = (tag, text, props) => { const e = document.createElement(tag); if (te
 
 let signs = [], editId = null;
 async function refresh() {
-  await reloadSigns();
-  try { signs = await api('GET', '/signs'); } catch (e) { return say('Не удалось загрузить словарь: ' + e.message, true); }
+  const err = await reloadSigns(); // one 5 MB fetch shared with app.js
+  if (err) return say('Не удалось загрузить словарь: ' + err, true);
+  signs = getSigns();
   const keep = $('recSign').value;
   $('recSign').replaceChildren(...signs.map(s => el('option', s.kk, { value: s.id })));
   if (signs.some(s => String(s.id) === keep)) $('recSign').value = keep;
@@ -60,10 +61,17 @@ const NOFACE = 'Лицо не видно в кадре — запишите ещ
 const faceCheck = (kept, noFace) => (kept + noFace >= MIN && noFace * 2 > kept + noFace ? NOFACE : kept < MIN ? 'Рука не попала в кадр' : null);
 let recording = null, noFace = 0, idle = 0, waited = 0, countdown = null;
 $('dCam').onclick = () => $('camBtn').click();
-onFrame((hands, face, poseLm) => {
+// The preview follows the camera itself, not detection results: with the model still loading (or failed) the camera is still on.
+const syncPreview = () => {
   const main = $('video'), pv = $('dPreview');
-  if (pv.srcObject !== main.srcObject) { pv.srcObject = main.srcObject; pv.play().catch(() => {}); pv.className = main.className; }
+  if (pv.srcObject !== main.srcObject) { pv.srcObject = main.srcObject; pv.play().catch(() => {}); }
+  pv.className = main.className;
   $('dHint').classList.toggle('hidden', !!main.srcObject);
+};
+$('video').addEventListener('playing', syncPreview);
+onFrame((hands, face, poseLm) => {
+  const main = $('video');
+  syncPreview();
   const ov = $('dOverlay'), g = ov.getContext('2d');
   if (ov.width !== main.videoWidth) { ov.width = main.videoWidth; ov.height = main.videoHeight; }
   ov.className = main.className;
@@ -106,7 +114,7 @@ const seekTo = (v, t) => new Promise((ok, no) => {
   v.currentTime = t;
 });
 async function framesFromVideo(file) {
-  const lm = getLandmarkers(); if (!lm) throw new Error('модель ещё загружается');
+  if (!visionReady()) throw new Error('модель ещё загружается');
   const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.src = URL.createObjectURL(file);
   setBusy(true);
   try {
@@ -115,11 +123,9 @@ async function framesFromVideo(file) {
     const all = [], step = 1 / 15; let skipped = 0;
     for (let t = 0; t < v.duration; t += step) {
       await seekTo(v, t);
-      const ts = performance.now(); // monotonic per landmarker; never the video's currentTime
-      const hands = toHands(lm.hand.detectForVideo(v, ts));
+      const { hands, faceLm: fl, poseLm } = await detect(v);
       if (!hands.length) continue;
-      const fl = lm.face.detectForVideo(v, ts).faceLandmarks[0];
-      if (fl) all.push(frameFeatures(hands, fl, v.videoWidth / v.videoHeight, detectPose(lm.pose, v, ts, hands))); else skipped++;
+      if (fl) all.push(frameFeatures(hands, fl, v.videoWidth / v.videoHeight, poseLm)); else skipped++;
     }
     const bad = faceCheck(all.length, skipped);
     if (bad) throw new Error(bad);

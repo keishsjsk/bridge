@@ -1,7 +1,7 @@
 // three.js avatar player: replays 139-number sign frames on the rigged avatar.glb.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { framePose, solveTwoBone, palmBasis, pushFront, limitWrist, limitJoint, FINGER_LIMITS } from './avatar-pose.js';
+import { framePose, loneLeft, solveTwoBone, palmBasis, pushFront, limitWrist, limitJoint, FINGER_LIMITS } from './avatar-pose.js';
 
 const FPS = 30, BLEND = 0.25, HOLD = 0.4, WORD = 1, SMOOTH = 0.5;
 const FINGER_LEN = 0.1, TIP_GAP = 0.01, MAX_LIFT = 0.1; // wrist->tip = hand bone + fingers (m); gap kept at the fingertips
@@ -157,11 +157,12 @@ export async function createAvatar(container) {
   const shoulderAt = (S, p) => S.sh0.clone().sub(S.pivot).applyQuaternion(shoulderDelta(S, p)).add(S.pivot);
 
   const poseSide = (S, hp, extra, tries = 0, relax = 0) => {
-    if (!hp) { S.smooth = null; S.prot = 0; return resetChain(S); }
+    if (!hp) { S.smooth = S.elbow = null; S.prot = 0; return resetChain(S); }
     // exponential smoothing of wrist + points (reset after the hand was missing)
     const lerp = (a, b) => a.map((v, i) => v + SMOOTH * (b[i] - v));
     if (extra === undefined) {
       const prev = S.smooth;
+      S.elbowPrev = prev ? S.elbow : null; // last frame's elbow (the retries below re-solve the same frame)
       S.smooth = {
         wrist: prev ? lerp(prev.wrist, hp.wrist) : hp.wrist.slice(),
         points: prev ? prev.points.map((p, i) => lerp(p, hp.points[i])) : hp.points.map((p) => p.slice()),
@@ -194,7 +195,8 @@ export async function createAvatar(container) {
     S.shoulder.quaternion.copy(pw0.clone().invert().multiply(shoulderDelta(S, S.prot)).multiply(pw0).multiply(S.shoulder.userData.restLocal));
     S.shoulder.updateMatrixWorld(true);
     const shoulder = S.upper.getWorldPosition(new THREE.Vector3());
-    const { elbow, reach } = solveTwoBone(shoulder.toArray(), target.toArray(), S.upper.userData.restLen, S.fore.userData.restLen, pole, keep, hd.toArray());
+    const { elbow, reach } = solveTwoBone(shoulder.toArray(), target.toArray(), S.upper.userData.restLen, S.fore.userData.restLen, pole, keep, hd.toArray(), S.elbowPrev);
+    S.elbow = elbow;
     aim(S.upper, v3(elbow).sub(shoulder));
     aim(S.fore, v3(reach).sub(v3(elbow)));
     // hand orientation from the palm basis; the left hand's basis is mirrored
@@ -269,8 +271,8 @@ export async function createAvatar(container) {
   for (const S of Object.values(sides)) S.hand.userData.restWorld = S.hand.getWorldQuaternion(new THREE.Quaternion());
 
   const snapshot = () => all.map((b) => b.quaternion.clone());
-  const setPose = (frame) => {
-    const p = frame ? framePose(frame) : { R: null, L: null };
+  const setPose = (frame, lone) => {
+    const p = frame ? framePose(frame, lone) : { R: null, L: null };
     poseSide(sides.R, p.R);
     poseSide(sides.L, p.L);
   };
@@ -314,11 +316,12 @@ export async function createAvatar(container) {
         }
         const frames = it.frames || [];
         if (!frames.length) continue;
+        const lone = loneLeft(frames);
         sides.R.smooth = sides.L.smooth = null;
-        await animate(BLEND, (t) => { setPose(frames[0]); blendFrom(prev, t / BLEND); });
+        await animate(BLEND, (t) => { setPose(frames[0], lone); blendFrom(prev, t / BLEND); });
         if (!live()) return;
         const fps = (it.fps ?? FPS) * sp;
-        await animate(frames.length / fps, (t) => setPose(frames[Math.min(frames.length - 1, Math.floor(t * fps))]));
+        await animate(frames.length / fps, (t) => setPose(frames[Math.min(frames.length - 1, Math.floor(t * fps))], lone));
       }
       if (!live()) return;
       await animate(HOLD, () => {});

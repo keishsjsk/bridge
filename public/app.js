@@ -23,7 +23,7 @@ document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
 // ---------- dictionary ----------
 let signs = [];
 export async function reloadSigns() {
-  try { signs = await api('GET', '/signs'); } catch (e) { signs = []; $('dist').textContent = 'Не удалось загрузить словарь: ' + e.message; return; }
+  try { signs = await api('GET', '/signs'); } catch (e) { signs = []; $('dist').textContent = 'Не удалось загрузить словарь: ' + e.message; return e.message; }
   if (!signs.some(s => s.samples.length)) $('dist').textContent = 'Сначала запишите жесты во вкладке «Словарь»';
 }
 export const getSigns = () => signs;
@@ -73,38 +73,32 @@ const showKz = () => $('speakKk').classList.toggle('hidden', !window.speechSynth
 if (window.speechSynthesis) { showKz(); speechSynthesis.addEventListener('voiceschanged', showKz); }
 
 // ---------- MediaPipe ----------
-let HandLandmarker, DrawingUtils, hand = null, face = null, pose = null, drawer;
+let HandLandmarker, DrawingUtils, drawer, ready = false;
 const video = $('video'), overlay = $('overlay'), ctx = overlay.getContext('2d');
-export const getLandmarkers = () => (hand && face ? { hand, face, pose } : null);
-// Torso + whole arm (pose landmarks 11-16 shoulders/elbows/wrists, 23/24 hips). Only looked up when a hand is in frame (saves time).
-export const detectPose = (landmarker, source, t, hands) => (landmarker && hands.length ? landmarker.detectForVideo(source, t).landmarks[0] ?? null : landmarker ? null : undefined);
+export const visionReady = () => ready;
 
-(async () => {
-  try {
-    const mp = await import('/mp/vision_bundle.mjs');
-    ({ HandLandmarker, DrawingUtils } = mp);
-    const files = await mp.FilesetResolver.forVisionTasks('/mp/wasm');
-    const make = async (Cls, path, extra) => {
-      const opts = d => ({ baseOptions: { modelAssetPath: path, delegate: d }, runningMode: 'VIDEO', ...extra });
-      try { return await Cls.createFromOptions(files, opts('GPU')); } catch { return Cls.createFromOptions(files, opts('CPU')); }
-    };
-    hand = await make(HandLandmarker, '/mp/hand_landmarker.task', { numHands: 2 });
-    face = await make(mp.FaceLandmarker, '/mp/face_landmarker.task', { numFaces: 1 });
-    try { pose = await make(mp.PoseLandmarker, '/mp/pose_landmarker.task', { numPoses: 1 }); } catch (e) { console.warn('pose model unavailable, recognising hands + face only', e); }
-    drawer = new DrawingUtils(ctx);
-    $('camStatus').textContent = 'Модель готова';
-  } catch (e) {
-    $('camStatus').textContent = 'Не удалось загрузить модель: ' + e.message;
-  }
-})();
-
-export const toHands = res => {
-  const hd = res.handedness ?? res.handednesses ?? [];
-  return res.landmarks.map((lm, i) => ({ lm, side: hd[i]?.[0]?.categoryName || 'Right' }));
+// Landmark detection runs in a worker so the page stays smooth; frames go over as transferred ImageBitmaps.
+const worker = new Worker('/vision-worker.js', { type: 'module' });
+const waiting = new Map();
+let nextId = 0;
+export const detect = async source => {
+  const bitmap = await createImageBitmap(source), id = nextId++;
+  return new Promise((ok, no) => { waiting.set(id, { ok, no }); worker.postMessage({ id, bitmap }, [bitmap]); });
 };
+worker.onmessage = ({ data: { type, id, error, message, ...res } }) => {
+  if (type === 'ready') { ready = true; $('camStatus').textContent = 'Модель готова'; return; }
+  if (type === 'error') { $('camStatus').textContent = 'Не удалось загрузить модель: ' + message; return; }
+  const w = waiting.get(id); waiting.delete(id);
+  error ? w.no(new Error(error)) : w.ok(res);
+};
+worker.onerror = e => { $('camStatus').textContent = 'Не удалось загрузить модель: ' + e.message; };
+
+// the bundle is only needed here for drawing helpers
+import('/mp/vision_bundle.mjs').then(mp => { ({ HandLandmarker, DrawingUtils } = mp); drawer = new DrawingUtils(ctx); }).catch(() => {});
 
 const ARM_LINKS = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24]].map(([start, end]) => ({ start, end }));
 export function drawSkeleton(c, hands, faceLm, poseLm) {
+  if (!DrawingUtils) return; // drawing helpers still loading
   if (!drawer || drawer.ctx !== c) { drawer = new DrawingUtils(c); drawer.ctx = c; }
   for (const { lm } of hands) {
     drawer.drawConnectors(lm, HandLandmarker.HAND_CONNECTIONS, { color: '#2f8fef', lineWidth: 4 });
@@ -140,22 +134,20 @@ async function startCam() {
 $('camBtn').onclick = startCam;
 $('facing').onchange = () => stream && startCam();
 
+let inFlight = false;
 function loop() {
   if (!stream?.active) { looping = false; return; }
-  try {
-    if (hand && face && !paused && video.readyState >= 2 && video.currentTime !== lastTime) {
-      lastTime = video.currentTime;
-      const t = performance.now();
-      const hands = toHands(hand.detectForVideo(video, t));
-      const faceLm = face.detectForVideo(video, t).faceLandmarks[0] || null;
+  if (ready && !inFlight && !paused && video.readyState >= 2 && video.currentTime !== lastTime) {
+    lastTime = video.currentTime; inFlight = true;
+    detect(video).then(({ hands, faceLm, poseLm }) => {
+      if (paused || !stream?.active) return; // video import started or camera stopped while in flight
       if (overlay.width !== video.videoWidth) { overlay.width = video.videoWidth; overlay.height = video.videoHeight; }
       ctx.clearRect(0, 0, overlay.width, overlay.height);
-      const poseLm = detectPose(pose, video, t, hands);
       drawSkeleton(ctx, hands, faceLm, poseLm);
       onSigns(hands, faceLm, poseLm);
       for (const fn of listeners) fn(hands, faceLm, poseLm);
-    }
-  } catch (e) { console.error(e); }
+    }).catch(e => console.error(e)).finally(() => { inFlight = false; });
+  }
   requestAnimationFrame(loop);
 }
 
@@ -176,4 +168,4 @@ function onSigns(hands, faceLm, poseLm) {
   if (seg.idleFrames >= 30 && glosses.length) buildSentence(); // `built` stops repeats until the phrase changes
 }
 
-reloadSigns();
+// first load happens in dictionary.js refresh() (always on the page), so the 5 MB dictionary is fetched once
